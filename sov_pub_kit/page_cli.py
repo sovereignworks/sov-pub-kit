@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
 import json
 import os
 import stat
@@ -11,6 +12,7 @@ import zipfile
 from pathlib import Path
 
 from sov_pub_kit.epub_extract import _blocks, _chapter_pages, _extract_epub, _xml
+from sov_pub_kit.pdf_extract import extract_pdf_pages
 from sov_pub_kit.page_checker import PageGeometry, PageImage, PageLine, check_book_pages, summarize_vlm_dispatch
 
 _MAX_JSON_BYTES = 32 * 1024 * 1024
@@ -24,9 +26,14 @@ def _sha256(unsigned: dict) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def _write_report(unsigned: dict, out_report: Path) -> dict:
+def _write_report(unsigned: dict, out_report: Path, *, hmac_key: bytes | None = None) -> dict:
     doc = dict(unsigned)
-    doc["report_sha256"] = _sha256(unsigned)
+    canonical = json.dumps(unsigned, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    doc["report_sha256"] = hashlib.sha256(canonical).hexdigest()
+    if hmac_key is not None:
+        if not isinstance(hmac_key, (bytes, bytearray)) or len(hmac_key) < 16 or not bytes(hmac_key).strip():
+            raise ValueError("hmac_key must be non-whitespace bytes of at least 16 bytes")
+        doc["report_hmac_sha256"] = hmac.new(hmac_key, canonical, hashlib.sha256).hexdigest()
     text = json.dumps(doc, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
     fd, tmp_name = tempfile.mkstemp(dir=str(out_report.parent), prefix=out_report.name + ".", suffix=".tmp")
     try:
@@ -44,7 +51,7 @@ def _write_report(unsigned: dict, out_report: Path) -> dict:
     return doc
 
 
-def _build_report(title: str, pages: list, out_report: Path, vlm_backend: str, max_vlm_pages: int, min_dpi: float, min_font_pt: float) -> dict:
+def _build_report(title: str, pages: list, out_report: Path, vlm_backend: str, max_vlm_pages: int, min_dpi: float, min_font_pt: float, *, hmac_key: bytes | None = None) -> dict:
     rep = check_book_pages(pages, min_dpi=min_dpi, min_font_pt=min_font_pt)
     dispatch = summarize_vlm_dispatch(rep, backend=vlm_backend, max_vlm_pages=max_vlm_pages)
     unsigned = {
@@ -57,7 +64,7 @@ def _build_report(title: str, pages: list, out_report: Path, vlm_backend: str, m
         "vlm_queue_pages": dispatch["selected_pages"],
         "vlm_backend": dispatch["backend"],
     }
-    return _write_report(unsigned, Path(out_report))
+    return _write_report(unsigned, Path(out_report), hmac_key=hmac_key)
 
 
 def _parse_line(entry: object) -> PageLine:
@@ -142,7 +149,7 @@ def _read_regular_bounded(path: Path, max_bytes: int) -> bytes:
         os.close(fd)
 
 
-def run_pages_json(pages_json: Path, out_report: Path, *, vlm_backend: str = "local_qwen3_vl_32b", max_vlm_pages: int = 25, min_dpi: float = 300.0, min_font_pt: float = 8.0) -> dict:
+def run_pages_json(pages_json: Path, out_report: Path, *, vlm_backend: str = "local_qwen3_vl_32b", max_vlm_pages: int = 25, min_dpi: float = 300.0, min_font_pt: float = 8.0, hmac_key: bytes | None = None) -> dict:
     raw = _read_regular_bounded(Path(pages_json), _MAX_JSON_BYTES)
     try:
         text = raw.decode("utf-8")
@@ -183,13 +190,19 @@ def run_pages_json(pages_json: Path, out_report: Path, *, vlm_backend: str = "lo
         pages = [_parse_page(entry) for entry in pages_raw]
     except OverflowError:
         raise ValueError("numeric value out of range") from None
-    return _build_report(title.strip(), pages, Path(out_report), vlm_backend, max_vlm_pages, min_dpi, min_font_pt)
+    return _build_report(title.strip(), pages, Path(out_report), vlm_backend, max_vlm_pages, min_dpi, min_font_pt, hmac_key=hmac_key)
 
 
 
-def run_epub(epub_path: Path, out_report: Path, *, book_title: str | None = None, vlm_backend: str = "local_qwen3_vl_32b", max_vlm_pages: int = 25, min_dpi: float = 300.0, min_font_pt: float = 8.0) -> dict:
+def run_pdf(pdf_path: Path, out_report: Path, *, book_title: str | None = None, vlm_backend: str = "local_qwen3_vl_32b", max_vlm_pages: int = 25, min_dpi: float = 300.0, min_font_pt: float = 8.0, hmac_key: bytes | None = None) -> dict:
+    pages = extract_pdf_pages(Path(pdf_path))
+    title = book_title.strip() if isinstance(book_title, str) and book_title.strip() else Path(pdf_path).stem
+    return _build_report(title, pages, Path(out_report), vlm_backend, max_vlm_pages, min_dpi, min_font_pt, hmac_key=hmac_key)
+
+
+def run_epub(epub_path: Path, out_report: Path, *, book_title: str | None = None, vlm_backend: str = "local_qwen3_vl_32b", max_vlm_pages: int = 25, min_dpi: float = 300.0, min_font_pt: float = 8.0, hmac_key: bytes | None = None) -> dict:
     title, pages = _extract_epub(Path(epub_path), book_title)
-    return _build_report(title, pages, Path(out_report), vlm_backend, max_vlm_pages, min_dpi, min_font_pt)
+    return _build_report(title, pages, Path(out_report), vlm_backend, max_vlm_pages, min_dpi, min_font_pt, hmac_key=hmac_key)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -197,6 +210,7 @@ def main(argv: list[str] | None = None) -> int:
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--pages-json", type=Path)
     group.add_argument("--epub", type=Path)
+    group.add_argument("--pdf", type=Path)
     parser.add_argument("--out-report", type=Path, required=True)
     parser.add_argument("--book-title")
     parser.add_argument("--vlm-backend", default="local_qwen3_vl_32b")
@@ -206,10 +220,13 @@ def main(argv: list[str] | None = None) -> int:
     except SystemExit:
         return 1
     try:
+        hk = os.environ["SOV_PUB_REPORTS_HMAC_KEY"].encode("utf-8") if "SOV_PUB_REPORTS_HMAC_KEY" in os.environ else None
         if args.pages_json is not None:
-            doc = run_pages_json(args.pages_json, args.out_report, vlm_backend=args.vlm_backend, max_vlm_pages=args.max_vlm_pages)
+            doc = run_pages_json(args.pages_json, args.out_report, vlm_backend=args.vlm_backend, max_vlm_pages=args.max_vlm_pages, hmac_key=hk)
+        elif args.pdf is not None:
+            doc = run_pdf(args.pdf, args.out_report, book_title=args.book_title, vlm_backend=args.vlm_backend, max_vlm_pages=args.max_vlm_pages, hmac_key=hk)
         else:
-            doc = run_epub(args.epub, args.out_report, book_title=args.book_title, vlm_backend=args.vlm_backend, max_vlm_pages=args.max_vlm_pages)
+            doc = run_epub(args.epub, args.out_report, book_title=args.book_title, vlm_backend=args.vlm_backend, max_vlm_pages=args.max_vlm_pages, hmac_key=hk)
     except (ValueError, OSError, zipfile.BadZipFile, RecursionError, OverflowError):
         return 1
     return 0 if doc["ok"] is True else 2
