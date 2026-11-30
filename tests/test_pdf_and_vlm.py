@@ -155,9 +155,11 @@ class PdfAndLocalVlmTests(unittest.TestCase):
                 pj.write_text(json.dumps({"book_title": "J", "pages": [{"page_num": 1, "trim_width_pt": 432, "trim_height_pt": 648, "margin_top_pt": 54, "margin_bottom_pt": 54, "margin_inside_pt": 54, "margin_outside_pt": 54, "lines": []}]}), encoding="utf-8")
                 self.assertEqual(page_cli.main(["--pages-json", str(pj), "--out-report", str(rep_json)]), 0)
                 self.assertEqual(len(json.loads(rep_json.read_text(encoding="utf-8"))["report_hmac_sha256"]), 64)
-            for bad_env in ("   ", " " * 24):
-                with mock.patch.dict(os.environ, {"SOV_PUB_REPORTS_HMAC_KEY": bad_env}, clear=False):
-                    self.assertEqual(page_cli.main(["--pdf", str(pdf), "--out-report", str(root / "w.json")]), 1)
+            with mock.patch("sov_pub_kit.pdf_extract.shutil.which", return_value="/usr/bin/pdftotext"), \
+                 mock.patch("sov_pub_kit.pdf_extract._run_pdftotext_bounded", return_value=xml_sample):
+                for bad_env in ("   ", " " * 24):
+                    with mock.patch.dict(os.environ, {"SOV_PUB_REPORTS_HMAC_KEY": bad_env}, clear=False):
+                        self.assertEqual(page_cli.main(["--pdf", str(pdf), "--out-report", str(root / "w.json")]), 1)
 
     def test_vlm_local_blocks_metadata_ip_redirects_and_queries_pinned_loopback(self) -> None:
         for bad_ip in ("8.8.8.8", "169.254.169.254", "fe80::1"):
