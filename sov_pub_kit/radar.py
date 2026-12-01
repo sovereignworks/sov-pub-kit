@@ -54,6 +54,14 @@ class RadarFinding:
     message: str
     quote: str
 
+    @property
+    def excerpt(self) -> str:
+        return self.quote
+
+
+def finding_fingerprint(finding: RadarFinding) -> str:
+    return hashlib.sha256(f"{finding.code}|{finding.scene_id}|{finding.excerpt.strip().lower()}".encode()).hexdigest()[:16]
+
 
 def _nonempty(value, field):
     if not isinstance(value, str) or not value:
@@ -144,7 +152,8 @@ def _travel(prev, cur, edges):
 def run_radar(book_id: str, scenes: Sequence[SceneInput], *,
               known_characters: Sequence[str] = (),
               travel_edges: Sequence[TravelEdge] = (),
-              dismissed: set[tuple[str, str, int]] | None = None) -> dict:
+              dismissed: set[tuple[str, str, int]] | None = None,
+              dismissed_fingerprints: set[str] | None = None) -> dict:
     findings = []
     edges = _edge_map(travel_edges)
     for index, scene in enumerate(scenes):
@@ -154,7 +163,7 @@ def run_radar(book_id: str, scenes: Sequence[SceneInput], *,
         if index:
             findings.extend(_travel(scenes[index - 1], scene, edges))
     excluded = dismissed or set()
-    findings = [f for f in findings if (f.code, f.scene_id, f.line_num) not in excluded]
+    findings = [f for f in findings if (f.code, f.scene_id, f.line_num) not in excluded and finding_fingerprint(f) not in (dismissed_fingerprints or set())]
     error_count = sum(f.severity == "error" for f in findings)
     report = {
         "schema_version": 1,
@@ -164,7 +173,7 @@ def run_radar(book_id: str, scenes: Sequence[SceneInput], *,
         "error_count": error_count,
         "warn_count": sum(f.severity == "warn" for f in findings),
         "checks_run": ["pov_person", "tense", "character_presence", "location_travel"],
-        "findings": [asdict(f) for f in findings],
+        "findings": [{**asdict(f), "fingerprint": finding_fingerprint(f)} for f in findings],
     }
     canonical = json.dumps(report, sort_keys=True, separators=(",", ":")).encode("utf-8")
     report["report_sha256"] = hashlib.sha256(canonical).hexdigest()
@@ -202,6 +211,7 @@ def main(argv: list[str] | None = None) -> int:
         known_characters=data.get("known_characters", ()),
         travel_edges=[TravelEdge(**edge) for edge in data.get("travel_edges", ())],
         dismissed={tuple(item) for item in data.get("dismissed", ())},
+        dismissed_fingerprints={str(item) for item in data.get("dismissed_fingerprints", ())},
     )
     _write_report(args.out_report, report)
     return 0 if report["ok"] else 2
