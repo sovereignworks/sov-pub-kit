@@ -11,8 +11,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 from sov_pub_kit.channels import BookSpec
-from sov_pub_kit.print_pdf import clean_chapter_title, compile_print_pdf, render_typst_source
+from sov_pub_kit.print_pdf import check_pdf_text_parity, clean_chapter_title, compile_print_pdf, render_typst_source
 from sov_pub_kit.publishing import Chapter, build_epub3, run_preflight
+from sov_pub_kit.radar import RadarFinding, SceneInput, finding_fingerprint, run_radar
 
 X = "{http://www.w3.org/1999/xhtml}"
 
@@ -187,6 +188,46 @@ class PublishingQaRegressionTests(unittest.TestCase):
             report = json.loads(report_path.read_text(encoding="utf-8"))
             self.assertEqual(rc, 0, report)
             self.assertEqual(report["error_count"], 0, report)
+
+    def test_radar_sticky_fingerprint_dismissal_survives_line_shift(self):
+        scene = SceneInput("s1", "I walked to the harbor.", person="third", tense="past")
+        first = run_radar("book", [scene])
+        self.assertEqual(len(first["findings"]), 1)
+        fp = first["findings"][0]["fingerprint"]
+        expected = finding_fingerprint(RadarFinding("POV_PERSON_DRIFT", "warn", "s1", 1, "Narrative perspective differs from the scene POV.", "I walked to the harbor."))
+        self.assertEqual(fp, expected)
+        shifted = SceneInput("s1", "\n\nThe harbor was quiet.\nI walked to the harbor.", person="third", tense="past")
+        moved = run_radar("book", [shifted])
+        self.assertEqual(len(moved["findings"]), 1)
+        self.assertNotEqual(moved["findings"][0]["line_num"], first["findings"][0]["line_num"])
+        self.assertEqual(moved["findings"][0]["fingerprint"], fp)
+        dismissed = run_radar("book", [shifted], dismissed_fingerprints={fp})
+        self.assertEqual(dismissed["findings"], [])
+
+    def test_print_pdf_text_layer_parity(self):
+        exe = shutil.which("typst")
+        fallback = Path.home() / ".local" / "bin" / "typst"
+        if exe is None and fallback.is_file():
+            exe = str(fallback)
+        if exe is None or shutil.which("pdftotext") is None:
+            self.skipTest("Typst and pdftotext required for live PDF parity check")
+        spec = BookSpec(title="Harbor Tales", author="Marina Ellis", language="en", trim_inches=(6.0, 9.0))
+        paragraph = (
+            "Marina walked toward the harbor lighthouse before dawn. "
+            "Calm waves rolled over dark stones beside the pier. "
+            "Gulls circled above the boats while morning light spread across the water. "
+            "Marina listened to distant bells and watched clouds gather beyond the headland."
+        )
+        body = "\n\n".join([paragraph] * 8)
+        chapters = [Chapter("ch01", "Harbor Dawn", "# Harbor Dawn\n\n" + body), Chapter("ch02", "Harbor Return", "# Harbor Return\n\n" + body)]
+        out = self.root / "parity.pdf"
+        compile_print_pdf(spec, chapters, out, typst_bin=exe)
+        report = check_pdf_text_parity(out, chapters)
+        self.assertTrue(report["ok"], report)
+        self.assertGreaterEqual(report["token_recall"], 0.90)
+        bogus = [Chapter("bogus", "Bogus", "# Bogus\n\nZebra xylophone quasar vortex krypton jambalaya zephyr onyx puzzle wandered ultraviolet meadows.")]
+        mismatched = check_pdf_text_parity(out, bogus)
+        self.assertFalse(mismatched["ok"], mismatched)
 
 
 if __name__ == "__main__":

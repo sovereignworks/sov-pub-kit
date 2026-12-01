@@ -243,6 +243,21 @@ def compile_print_pdf(spec: BookSpec, chapters: Sequence[Chapter], out_pdf: Path
     return {"ok": True, "pdf_path": str(out_path), "pdf_sha256": hashlib.sha256(raw).hexdigest(), "bytes": len(raw), "trim_inches": [w, h], "chapters": len(chapters)}
 
 
+def check_pdf_text_parity(pdf_path: Path, chapters: Sequence[Chapter], *, min_ratio: float = 0.85, pdftotext_bin: str | None = None) -> dict:
+    exe = pdftotext_bin or shutil.which("pdftotext") or "pdftotext"
+    result = subprocess.run([exe, str(Path(pdf_path)), "-"], capture_output=True, text=True, timeout=20, shell=False)
+    if result.returncode != 0:
+        raise RuntimeError(f"pdftotext failed: {(result.stderr or '').strip()[:200]}")
+    source = "\n".join(_markdown(chapter) for chapter in chapters)
+    source = re.sub(r"(?m)^\s*#{1,6}\s+", "", source)
+    source = re.sub(r"(?m)^\s*(?:-{3,}|\*{3,}|\* \* \*)\s*$", "", source)
+    pdf_text = (result.stdout or "").replace("-\n", "")
+    src_words = {word for word in re.findall(r"[a-z0-9]+", source.lower()) if len(word) > 2}
+    pdf_words = {word for word in re.findall(r"[a-z0-9]+", pdf_text.lower()) if len(word) > 2}
+    token_recall = len(src_words & pdf_words) / max(1, len(src_words))
+    return {"ok": bool(token_recall >= min_ratio and pdf_words), "source_words": len(src_words), "pdf_words": len(pdf_words), "token_recall": token_recall, "min_ratio": min_ratio}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Compile a Collector’s Edition print PDF with Typst")
     for name in ("title", "author"):
