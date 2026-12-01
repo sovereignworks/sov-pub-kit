@@ -1,0 +1,1 @@
+{"book_id": "golden-sample", "checks_run": ["pov_person", "tense", "character_presence", "location_travel"], "error_count": 0, "findings": [], "ok": true, "report_sha256": "b3e180e4b118b3b6841aa019719321df5428af3cfbafa0c07bf08037a17bb177", "scenes_checked": 1, "schema_version": 1, "warn_count": 0}
