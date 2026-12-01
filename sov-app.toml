@@ -1,0 +1,13 @@
+schema_version = 1
+app_id = "publishing"
+name = "SovereignWorks Publishing"
+version = "0.2.0"
+roles = ["owner", "family", "editor"]
+privacy_tier = "local_only"
+data_classes = ["manuscript", "codex", "editorial_notes"]
+egress = []
+contracts = [
+  "contracts/v1/publishing_report.sample.json",
+  "contracts/v1/radar_report.sample.json",
+]
+health_endpoint = "/health"
