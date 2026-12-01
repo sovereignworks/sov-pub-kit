@@ -1,10 +1,17 @@
-"""Regression tests covering all 6 Codex cross-family QA findings."""
+"""Regression tests covering publishing QA findings."""
+import hashlib
+import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 import zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest.mock import patch
 
+from sov_pub_kit.channels import BookSpec
+from sov_pub_kit.print_pdf import clean_chapter_title, compile_print_pdf, render_typst_source
 from sov_pub_kit.publishing import Chapter, build_epub3, run_preflight
 
 X = "{http://www.w3.org/1999/xhtml}"
@@ -67,7 +74,6 @@ class PublishingQaRegressionTests(unittest.TestCase):
         build_epub3("Draft FIXME Title", "Author", "en", [ch_clean], out2)
         self.assertFalse(run_preflight(out2, [ch_clean])["ok"])
 
-
     def test_non_xhtml_nav_manifest_item_rejected(self):
         out = self.root / "badnav.epub"
         container = (
@@ -93,7 +99,6 @@ class PublishingQaRegressionTests(unittest.TestCase):
         rep = run_preflight(out, [])
         self.assertFalse(rep["ok"])
         self.assertTrue(any("valid xhtml" in b.lower() for b in rep["blockers"]))
-
 
     def test_xhtml_nav_with_wrong_media_type_rejected(self):
         out = self.root / "wrongmime.epub"
@@ -124,6 +129,64 @@ class PublishingQaRegressionTests(unittest.TestCase):
         rep = run_preflight(out, [])
         self.assertFalse(rep["ok"])
         self.assertTrue(any("valid xhtml" in b.lower() for b in rep["blockers"]))
+
+    def test_print_pdf_collectors_edition_and_live_page_check(self):
+        self.assertEqual(clean_chapter_title("03-rats-in-the-walls", ""), ("Rats in the Walls", ""))
+        self.assertEqual(clean_chapter_title("01-foo", "# The Real Title\n\nBody text."), ("The Real Title", "Body text."))
+        spec = BookSpec(title="Tales of the Night", author="H. P. Lovecraft", language="en", trim_inches=(6.0, 9.0))
+        paragraph = (
+            "Across the silent valley Randolph followed the river toward Arkham. "
+            "The ancient houses stood beneath a pale moon, their windows dark and still. "
+            "Beyond the bridge he heard the distant bells and paused to listen. "
+            "Nobody answered when he called into the empty street."
+        )
+        body = "\n\n".join([paragraph] * 24)
+        chapters = [
+            Chapter("rats", "03-rats-in-the-walls", body),
+            Chapter("dream", "01-foo", "# The Real Title\n\n" + body + "\n\n## The Return\n\n" + paragraph),
+        ]
+        terms = ("Arkham", "Randolph")
+        source = render_typst_source(spec, chapters, index_terms=terms)
+        for marker in ("Half-Title", "Contents", "<ch-end>", "<ch-start>", "Index & Chronology", "About the Author & Colophon", "leading: 0.74em, spacing: 0.74em", "Rats in the Walls", "The Real Title"):
+            self.assertIn(marker, source)
+        self.assertNotIn("03-rats", source)
+        self.assertNotIn("01-foo", source)
+        self.assertNotIn("\\# The Real Title", source)
+        self.assertIn("Ch \\*1", render_typst_source(spec, [Chapter("literal", "Ch *1", paragraph)]))
+        exe = shutil.which("typst")
+        fallback = Path.home() / ".local" / "bin" / "typst"
+        if exe is None and fallback.is_file():
+            exe = str(fallback)
+        if exe is None:
+            self.skipTest("Source assertions passed, live compilation requires Typst")
+        out = self.root / "collectors.pdf"
+        results, real_run = [], subprocess.run
+
+        def record_run(*args, **kwargs):
+            result = real_run(*args, **kwargs)
+            results.append(result)
+            return result
+
+        with patch("sov_pub_kit.print_pdf.subprocess.run", side_effect=record_run):
+            result = compile_print_pdf(spec, chapters, out, typst_bin=exe, index_terms=terms)
+        compiled = [item for item in results if item.args[1] == "compile"]
+        self.assertEqual(len(compiled), 1)
+        self.assertEqual(compiled[0].returncode, 0)
+        self.assertNotRegex(compiled[0].stderr or "", r"(?i)\bwarning:")
+        raw = out.read_bytes()
+        self.assertTrue(result["ok"])
+        self.assertTrue(raw.startswith(b"%PDF-"))
+        self.assertTrue(raw.rstrip().endswith(b"%%EOF"))
+        self.assertEqual(result["bytes"], len(raw))
+        self.assertEqual(result["pdf_sha256"], hashlib.sha256(raw).hexdigest())
+        if shutil.which("pdftotext") and shutil.which("pdfinfo"):
+            from sov_pub_kit.page_cli import main as page_main
+
+            report_path = self.root / "page-report.json"
+            rc = page_main(["--pdf", str(out), "--out-report", str(report_path)])
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+            self.assertEqual(rc, 0, report)
+            self.assertEqual(report["error_count"], 0, report)
 
 
 if __name__ == "__main__":
