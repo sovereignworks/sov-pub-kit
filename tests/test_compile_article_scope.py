@@ -32,7 +32,7 @@ class CompileArticleScopeTest(unittest.TestCase):
             self.assertEqual(res["slug"], "rel-lantern-essay")
             self.assertTrue(res["preflight"]["ok"])
 
-            with self.assertRaisesRegex(ValueError, "must match release_id"):
+            with self.assertRaisesRegex(ValueError, "invalid or mismatched"):
                 handlers["publish.compile_article"](
                     {
                         "release_id": "rel-lantern-essay",
@@ -41,7 +41,7 @@ class CompileArticleScopeTest(unittest.TestCase):
                     }
                 )
 
-            with self.assertRaisesRegex(ValueError, "must match release_id"):
+            with self.assertRaisesRegex(ValueError, "invalid or mismatched"):
                 handlers["publish.wordpress_post"](
                     {
                         "release_id": "rel-lantern-essay",
@@ -51,12 +51,24 @@ class CompileArticleScopeTest(unittest.TestCase):
                     }
                 )
 
+            for bad_rel in ("rel_a", "REL-A"):
+                with self.assertRaisesRegex(ValueError, "invalid or mismatched"):
+                    handlers["publish.compile_article"](
+                        {"release_id": bad_rel, "markdown": "# Collision\n\nBody."}
+                    )
+
     def test_tools_yaml_declares_release_id_and_slug_pattern(self) -> None:
         tools_path = Path(__file__).resolve().parents[1] / "packs" / "publish-desk" / "tools.yaml"
         text = tools_path.read_text(encoding="utf-8")
         for tool in ("publish.compile_article", "publish.wordpress_post"):
             block = _extract_tool_block(text, tool)
-            self.assertIn('release_id: { type: string, pattern: "^[a-zA-Z0-9_-]{1,48}$" }', block)
-            self.assertIn('slug: { type: string, pattern: "^[a-zA-Z0-9_-]{1,48}$" }', block)
+            self.assertIn(
+                'release_id: { type: string, maxLength: 48, pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$" }',
+                block,
+            )
+            self.assertIn(
+                'slug: { type: string, maxLength: 48, pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$" }',
+                block,
+            )
         reconcile_block = _extract_tool_block(text, "publish.reconcile_wordpress_op")
         self.assertNotIn("release_id:", reconcile_block)

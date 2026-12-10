@@ -543,8 +543,8 @@ def _allowed_hosts_from_env() -> set[str] | None:
 
 def _enforce_release_slug(args: dict[str, Any]) -> str | None:
     rel, slug = str(args.get("release_id") or "").strip(), str(args.get("slug") or "").strip()
-    if rel and slug and slug != rel:
-        raise ValueError(f"slug {slug!r} must match release_id {rel!r}")
+    if (rel and (len(rel) > 48 or not _SLUG_RE.fullmatch(rel))) or (rel and slug and slug != rel):
+        raise ValueError(f"invalid or mismatched release_id/slug: {rel!r} vs {slug!r}")
     return slug or rel or None
 
 
