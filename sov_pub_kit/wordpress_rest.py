@@ -542,11 +542,10 @@ def _allowed_hosts_from_env() -> set[str] | None:
 
 
 def _enforce_release_slug(args: dict[str, Any]) -> str | None:
-    rel_id = str(args["release_id"]).strip() if args.get("release_id") else ""
-    slug_val = str(args["slug"]).strip() if args.get("slug") else ""
-    if rel_id and slug_val and slug_val != rel_id:
-        raise ValueError(f"slug {slug_val!r} must match release_id {rel_id!r}")
-    return slug_val or rel_id or None
+    rel, slug = str(args.get("release_id") or "").strip(), str(args.get("slug") or "").strip()
+    if rel and slug and slug != rel:
+        raise ValueError(f"slug {slug!r} must match release_id {rel!r}")
+    return slug or rel or None
 
 
 def build_article_tool_handlers(data_dir: Path) -> dict[str, Any]:
