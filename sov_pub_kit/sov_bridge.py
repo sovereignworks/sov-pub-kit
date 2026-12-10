@@ -22,6 +22,7 @@ from sov_pub_kit.sov_validate import (
     validate_book_brief,
     validate_release_artifacts,
 )
+from sov_pub_kit.wordpress_rest import build_article_tool_handlers
 
 __all__ = [
     "PublishDeskStore",
@@ -413,4 +414,5 @@ def build_publish_tool_handlers(
             if a.get("expected_changeset_id")
             else None,
         ),
+        **build_article_tool_handlers(store.data_dir),
     }

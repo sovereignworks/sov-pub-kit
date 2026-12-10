@@ -1,7 +1,14 @@
 servers:
   publish_desk:
     command: ["python3", "-m", "sov_pub_kit.mcp_server"]
-    env_allowlist: ["SOV_PUBLISH_DATA_DIR", "SOV_PUBLISH_COVER_ROOTS"]
+    env_allowlist:
+      [
+        "SOV_PUBLISH_DATA_DIR",
+        "SOV_PUBLISH_COVER_ROOTS",
+        "SOV_WP_ALLOWED_HOSTS",
+        "SOV_WP_USERNAME",
+        "SOV_WP_APP_PASSWORD",
+      ]
 
 ui_resources:
   - uri: "ui://publish-desk/release-card"
@@ -90,3 +97,32 @@ tools:
       properties:
         release_id: { type: string }
         expected_changeset_id: { type: string }
+
+  - name: "publish.compile_article"
+    server: "publish_desk"
+    data_class: "manuscript"
+    description: "Compile CODEX Markdown into a validated sov.article.bundle@1 (safe HTML, Gutenberg blocks, WXR 1.2 XML, preflight)."
+    input_schema:
+      type: object
+      required: ["markdown"]
+      properties:
+        markdown: { type: string }
+        slug: { type: string }
+        excerpt: { type: string }
+        categories: { type: array }
+        tags: { type: array }
+        featured_image_url: { type: string }
+        status: { type: string }
+
+  - name: "publish.wordpress_post"
+    server: "publish_desk"
+    data_class: "release_export"
+    description: "Tier-2 confirmed WordPress REST v2 draft/publish adapter for a verified compiled article slug (server-side env credentials, defaults to zero-network dry_run)."
+    input_schema:
+      type: object
+      required: ["slug", "site_url"]
+      properties:
+        slug: { type: string }
+        site_url: { type: string }
+        status: { type: string }
+        dry_run: { type: boolean }

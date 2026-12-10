@@ -12,3 +12,5 @@ rules:
   publish.redo: allow
   publish.stage_release: reversible_write
   publish.assemble_release: confirm
+  publish.compile_article: allow
+  publish.wordpress_post: confirm

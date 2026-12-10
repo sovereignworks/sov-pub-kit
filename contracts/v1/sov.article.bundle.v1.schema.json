@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://sovereignworks.local/contracts/sov.article.bundle@1",
+  "title": "SOV Article Bundle v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "title",
+    "slug",
+    "doc_type",
+    "excerpt",
+    "status",
+    "categories",
+    "tags",
+    "word_count",
+    "html",
+    "gutenberg_blocks",
+    "markdown",
+    "sources",
+    "preflight",
+    "artifacts"
+  ],
+  "properties": {
+    "schema": { "const": "sov.article.bundle@1" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 240 },
+    "slug": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$", "maxLength": 80 },
+    "doc_type": { "enum": ["article", "essay", "short_story"] },
+    "excerpt": { "type": "string", "maxLength": 320 },
+    "status": { "enum": ["draft", "publish"] },
+    "categories": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
+    "tags": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 64 } },
+    "featured_image_url": { "type": ["string", "null"] },
+    "word_count": { "type": "integer", "minimum": 0 },
+    "html": { "type": "string" },
+    "gutenberg_blocks": { "type": "string" },
+    "markdown": { "type": "string" },
+    "sources": { "type": "array", "items": { "type": "string" } },
+    "preflight": {
+      "type": "object",
+      "required": ["ok", "errors", "warnings"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "errors": { "type": "array", "items": { "type": "string" } },
+        "warnings": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "artifacts": {
+      "type": "object",
+      "required": ["markdown_path", "html_path", "gutenberg_path", "wxr_path", "bundle_sha256"],
+      "properties": {
+        "markdown_path": { "type": "string" },
+        "html_path": { "type": "string" },
+        "gutenberg_path": { "type": "string" },
+        "wxr_path": { "type": "string" },
+        "bundle_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+      }
+    }
+  }
+}
