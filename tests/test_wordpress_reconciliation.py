@@ -197,15 +197,15 @@ class TestWordPressReconciliation(unittest.TestCase):
 
                 # Reject URLs with query/fragment/userinfo and disallow https without allowlist
                 for bad_url in (
-                    "https://epicfantasynovels.com/?x=1",
-                    "https://epicfantasynovels.com/#frag",
-                    "https://user:pass@epicfantasynovels.com",
+                    "https://blog.example.invalid/?x=1",
+                    "https://blog.example.invalid/#frag",
+                    "https://u:p@blog.example.invalid",
                 ):
                     with self.assertRaises(ValueError):
                         publish_wordpress_rest(
                             bundle=bundle,
                             site_url=bad_url,
-                            allowed_hosts={"epicfantasynovels.com"},
+                            allowed_hosts={"blog.example.invalid"},
                         )
                 with self.assertRaises(ValueError):
                     publish_wordpress_rest(
