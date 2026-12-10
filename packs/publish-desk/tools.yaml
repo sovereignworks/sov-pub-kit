@@ -106,8 +106,9 @@ tools:
       type: object
       required: ["markdown"]
       properties:
+        release_id: { type: string, maxLength: 48, pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$" }
         markdown: { type: string }
-        slug: { type: string }
+        slug: { type: string, maxLength: 48, pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$" }
         excerpt: { type: string }
         categories: { type: array }
         tags: { type: array }
@@ -122,7 +123,8 @@ tools:
       type: object
       required: ["slug", "site_url"]
       properties:
-        slug: { type: string }
+        release_id: { type: string, maxLength: 48, pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$" }
+        slug: { type: string, maxLength: 48, pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$" }
         site_url: { type: string }
         status: { type: string }
         dry_run: { type: boolean }
