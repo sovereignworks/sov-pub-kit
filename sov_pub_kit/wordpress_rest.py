@@ -85,7 +85,16 @@ def load_verified_article_bundle(articles_root: Path, slug: str) -> dict[str, An
         raise ValueError(f"Expected {SCHEMA_ID} bundle")
     md_text = (bundle_dir / "article.md").read_text(encoding="utf-8")
     wp_text = (bundle_dir / "article.gutenberg.html").read_text(encoding="utf-8").rstrip("\n")
-    expected_sha = compute_article_bundle_sha256(md_text, wp_text)
+    if bundle.get("markdown") != md_text or bundle.get("gutenberg_blocks") != wp_text:
+        raise ValueError("Article bundle disk content mismatch")
+    expected_sha = compute_article_bundle_sha256(
+        title=str(bundle.get("title") or ""),
+        slug=str(bundle.get("slug") or ""),
+        excerpt=str(bundle.get("excerpt") or ""),
+        markdown=md_text,
+        gutenberg_blocks=wp_text,
+        preflight_ok=bool((bundle.get("preflight") or {}).get("ok")),
+    )
     stored_sha = str((bundle.get("artifacts") or {}).get("bundle_sha256") or "")
     if stored_sha != expected_sha:
         raise ValueError("Article bundle SHA-256 verification failed")
@@ -147,6 +156,8 @@ def publish_wordpress_rest(
         raise ValueError(f"Unsupported post status: {status!r}")
     if not (bundle.get("preflight") or {}).get("ok"):
         raise ValueError("Cannot publish article with failing preflight checks")
+    if not dry_run and not allow_http_loopback and not allowed_hosts:
+        raise ValueError("SOV_WP_ALLOWED_HOSTS must be set for live WordPress publishing")
     clean_site = _validate_wp_site_url(
         site_url,
         allowed_hosts=allowed_hosts,

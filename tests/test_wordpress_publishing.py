@@ -91,26 +91,29 @@ class TestWordPressPublishing(unittest.TestCase):
             assert title_el is not None
             self.assertEqual(title_el.text, "Why Local-First AI Needs Deterministic Guardrails")
 
-            # Title/excerpt raw HTML (<script>) and JSON-escaped control chars fail preflight & stay safe in WXR
+            # Title/excerpt raw HTML (<script>), javascript: URLs, and JSON-escaped control chars fail preflight
             evil_md = (
                 '---\ntitle: "XSS\\u0001 ]]> Test"\ndoc_type: article\n  nested: ignored\n# comment: ignored\n---\n\n'
-                "<script>alert(1)</script> Long enough body paragraph without any unsafe link scheme at all."
+                "<script>alert(1)</script> Click [here](javascript:alert(1)) long enough body paragraph."
             )
             bad = compile_article_bundle(out_dir, markdown=evil_md)
             self.assertFalse(bad["preflight"]["ok"])
             self.assertNotIn("<script>", bad["html"])
             self.assertNotIn("<script>", bad["excerpt"])
+            self.assertNotIn("javascript:", bad["html"])
             self.assertNotIn("\x01", bad["title"])
             self.assertEqual(
                 ET.fromstring(Path(bad["artifacts"]["wxr_path"]).read_text(encoding="utf-8")).tag,
                 "rss",
             )
 
-            # Tampered bundle.json fails load_verified_article_bundle SHA-256 check
+            # Tampered bundle.json fields (e.g., forged preflight/gutenberg_blocks) fail SHA-256 verification
             loaded = load_verified_article_bundle(out_dir, bundle["slug"])
             self.assertEqual(loaded["slug"], bundle["slug"])
-            tampered_path = out_dir / f"article-{bundle['slug']}" / "article.gutenberg.html"
-            tampered_path.write_text("<script>injected</script>\n", encoding="utf-8")
+            bjson_path = out_dir / f"article-{bundle['slug']}" / "bundle.json"
+            forged = json.loads(bjson_path.read_text(encoding="utf-8"))
+            forged["title"] = "Tampered Title"
+            bjson_path.write_text(json.dumps(forged), encoding="utf-8")
             with self.assertRaises(ValueError):
                 load_verified_article_bundle(out_dir, bundle["slug"])
 
@@ -178,6 +181,15 @@ class TestWordPressPublishing(unittest.TestCase):
                 srv.server_close()
                 t.join(timeout=3)
 
+            # Live publish without SOV_WP_ALLOWED_HOSTS fails closed (prevents credential exfiltration)
+            with self.assertRaises(ValueError):
+                publish_wordpress_rest(
+                    bundle=bundle,
+                    site_url="https://epicfantasynovels.com",
+                    username="mark",
+                    app_password="pw",
+                    dry_run=False,
+                )
             with self.assertRaises(ValueError):
                 publish_wordpress_rest(
                     bundle=bundle,
@@ -190,6 +202,7 @@ class TestWordPressPublishing(unittest.TestCase):
                     site_url="https://169.254.169.254",
                     username="mark",
                     app_password="pw",
+                    allowed_hosts={"169.254.169.254"},
                     dry_run=False,
                 )
 

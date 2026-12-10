@@ -248,9 +248,29 @@ def export_wxr_xml(
     )
 
 
-def compute_article_bundle_sha256(markdown: str, gutenberg_blocks: str) -> str:
-    """Deterministic SHA-256 over canonical article content (independent of wall-clock WXR date)."""
-    return hashlib.sha256((markdown + "\n" + gutenberg_blocks).encode("utf-8")).hexdigest()
+def compute_article_bundle_sha256(
+    *,
+    title: str,
+    slug: str,
+    excerpt: str,
+    markdown: str,
+    gutenberg_blocks: str,
+    preflight_ok: bool,
+) -> str:
+    """Deterministic SHA-256 over all published article fields (independent of WXR clock)."""
+    canonical = json.dumps(
+        {
+            "title": title,
+            "slug": slug,
+            "excerpt": excerpt,
+            "markdown": markdown,
+            "gutenberg_blocks": gutenberg_blocks,
+            "preflight_ok": bool(preflight_ok),
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _run_preflight(
@@ -403,7 +423,14 @@ def compile_article_bundle(
     wp_path.write_text(wp_blocks + "\n", encoding="utf-8")
     wxr_path.write_text(wxr, encoding="utf-8")
 
-    bundle_sha = compute_article_bundle_sha256(clean_md, wp_blocks)
+    bundle_sha = compute_article_bundle_sha256(
+        title=safe_title,
+        slug=final_slug,
+        excerpt=safe_excerpt,
+        markdown=clean_md,
+        gutenberg_blocks=wp_blocks,
+        preflight_ok=bool(preflight["ok"]),
+    )
     bundle: dict[str, Any] = {
         "schema": SCHEMA_ID,
         "title": safe_title,
