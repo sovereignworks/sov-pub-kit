@@ -90,3 +90,34 @@ tools:
       properties:
         release_id: { type: string }
         expected_changeset_id: { type: string }
+
+  - name: "publish.compile_article"
+    server: "publish_desk"
+    data_class: "manuscript"
+    description: "Compile CODEX Markdown into a validated sov.article.bundle@1 (safe HTML, Gutenberg blocks, WXR 1.2 XML, preflight)."
+    input_schema:
+      type: object
+      required: ["markdown"]
+      properties:
+        markdown: { type: string }
+        slug: { type: string }
+        excerpt: { type: string }
+        categories: { type: array }
+        tags: { type: array }
+        featured_image_url: { type: string }
+        status: { type: string }
+
+  - name: "publish.wordpress_post"
+    server: "publish_desk"
+    data_class: "release_export"
+    description: "Tier-2 confirmed WordPress REST v2 draft/publish adapter for sov.article.bundle@1 (defaults to zero-network dry_run)."
+    input_schema:
+      type: object
+      required: ["bundle", "site_url"]
+      properties:
+        bundle: { type: object }
+        site_url: { type: string }
+        username: { type: string }
+        app_password: { type: string }
+        status: { type: string }
+        dry_run: { type: boolean }

@@ -13,7 +13,7 @@ from sov_pub_kit.sov_bridge import PublishDeskStore, build_publish_tool_handlers
 
 _PACK_DIR = Path(__file__).resolve().parent.parent / "packs" / "publish-desk"
 _WIDGET_URI = "ui://publish-desk/release-card"
-_CONFIRM_GATED = frozenset({"publish.assemble_release"})
+_CONFIRM_GATED = frozenset({"publish.assemble_release", "publish.wordpress_post"})
 _UI_BOUND_TOOLS = frozenset({"publish.stage_release", "publish.validate_release"})
 
 

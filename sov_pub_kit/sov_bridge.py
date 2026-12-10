@@ -346,6 +346,9 @@ class PublishDeskStore:
         }
 
 
+from sov_pub_kit.wordpress_rest import build_article_tool_handlers
+
+
 def build_publish_tool_handlers(
     store: PublishDeskStore,
 ) -> dict[str, Callable[[dict[str, Any]], dict[str, Any]]]:
@@ -413,4 +416,5 @@ def build_publish_tool_handlers(
             if a.get("expected_changeset_id")
             else None,
         ),
+        **build_article_tool_handlers(store.data_dir),
     }
