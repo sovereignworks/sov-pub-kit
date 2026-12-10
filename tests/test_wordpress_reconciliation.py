@@ -199,7 +199,7 @@ class TestWordPressReconciliation(unittest.TestCase):
                 for bad_url in (
                     "https://blog.example.invalid/?x=1",
                     "https://blog.example.invalid/#frag",
-                    "https://u:p@blog.example.invalid",
+                    "https://userinfo:@blog.example.invalid",
                 ):
                     with self.assertRaises(ValueError):
                         publish_wordpress_rest(
