@@ -1,4 +1,5 @@
 """EPUB3 XML/ZIP extraction and pagination helpers for page_cli."""
+
 from __future__ import annotations
 
 import os
@@ -18,7 +19,73 @@ _MAX_TOTAL_BYTES = 32 * 1024 * 1024
 _HEADINGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
 _MAX_BOOK_TEXT_CHARS = 8 * 1024 * 1024
 _MAX_SPINE_DOCS = 2000
-_INLINE_TAGS = frozenset({"a", "abbr", "acronym", "area", "audio", "b", "bdi", "bdo", "big", "button", "canvas", "cite", "code", "data", "datalist", "del", "dfn", "em", "embed", "font", "i", "iframe", "img", "input", "ins", "kbd", "label", "map", "mark", "math", "meter", "nobr", "object", "output", "picture", "progress", "q", "rp", "rt", "ruby", "s", "samp", "select", "slot", "small", "span", "strike", "strong", "sub", "sup", "svg", "textarea", "time", "tt", "u", "var", "video", "wbr", "tspan", "tref", "textpath", "altglyph"})
+_INLINE_TAGS = frozenset(
+    {
+        "a",
+        "abbr",
+        "acronym",
+        "area",
+        "audio",
+        "b",
+        "bdi",
+        "bdo",
+        "big",
+        "button",
+        "canvas",
+        "cite",
+        "code",
+        "data",
+        "datalist",
+        "del",
+        "dfn",
+        "em",
+        "embed",
+        "font",
+        "i",
+        "iframe",
+        "img",
+        "input",
+        "ins",
+        "kbd",
+        "label",
+        "map",
+        "mark",
+        "math",
+        "meter",
+        "nobr",
+        "object",
+        "output",
+        "picture",
+        "progress",
+        "q",
+        "rp",
+        "rt",
+        "ruby",
+        "s",
+        "samp",
+        "select",
+        "slot",
+        "small",
+        "span",
+        "strike",
+        "strong",
+        "sub",
+        "sup",
+        "svg",
+        "textarea",
+        "time",
+        "tt",
+        "u",
+        "var",
+        "video",
+        "wbr",
+        "tspan",
+        "tref",
+        "textpath",
+        "altglyph",
+    }
+)
+
 
 def _local(tag: object) -> str:
     return tag.rsplit("}", 1)[-1].lower() if isinstance(tag, str) else ""
@@ -83,7 +150,21 @@ def _blocks(data: bytes, budget: list[int] | None = None) -> list:
             raise ValueError("EPUB extracted text exceeds budget")
         found.append((clean, is_h))
 
-    skip_tags = frozenset({"head", "style", "script", "title", "meta", "link", "noscript", "template", "defs", "desc", "metadata"})
+    skip_tags = frozenset(
+        {
+            "head",
+            "style",
+            "script",
+            "title",
+            "meta",
+            "link",
+            "noscript",
+            "template",
+            "defs",
+            "desc",
+            "metadata",
+        }
+    )
     start_node = root
     for cand in root.iter():
         if _local(cand.tag) == "body":
@@ -156,7 +237,7 @@ def _chapter_pages(start_num: int, blocks: list) -> list:
             if trim > pos:
                 end = trim
         chunk = blocks[pos:end]
-        is_first = (pos == 0)
+        is_first = pos == 0
         pos = end
         page_num = start_num + len(pages)
         # Recto safe X=[54,396], Verso safe X=[36,378]; [60,360] is strictly inside both!
@@ -229,7 +310,11 @@ def _extract_epub(epub_path: Path, override: str | None) -> tuple:
                 if kind == "title" and title is None:
                     title = " ".join("".join(element.itertext()).split()) or None
                 elif kind == "item" and element.get("id") and element.get("href"):
-                    manifest[element.get("id")] = (element.get("href"), element.get("properties") or "", element.get("media-type") or "")
+                    manifest[element.get("id")] = (
+                        element.get("href"),
+                        element.get("properties") or "",
+                        element.get("media-type") or "",
+                    )
                 elif kind == "itemref" and element.get("idref"):
                     spine.append(element.get("idref"))
             book_title = override.strip() if override is not None else title
@@ -253,7 +338,11 @@ def _extract_epub(epub_path: Path, override: str | None) -> tuple:
                 raw_href = urllib.parse.unquote(href.split("#", 1)[0])
                 if not raw_href or raw_href.startswith("/"):
                     raise ValueError("unsafe EPUB spine path")
-                resolved = posixpath.normpath(posixpath.join(base, raw_href)) if base else posixpath.normpath(raw_href)
+                resolved = (
+                    posixpath.normpath(posixpath.join(base, raw_href))
+                    if base
+                    else posixpath.normpath(raw_href)
+                )
                 if resolved.startswith("../") or resolved not in names:
                     raise ValueError("EPUB spine document is missing")
                 if media_type not in ("", "application/xhtml+xml"):
@@ -267,11 +356,11 @@ def _extract_epub(epub_path: Path, override: str | None) -> tuple:
             budget = [_MAX_BOOK_TEXT_CHARS]
             pages = []
             for doc in docs:
-                pages.extend(_chapter_pages(len(pages) + 1, _blocks(_zip_read(archive, doc), budget)))
+                pages.extend(
+                    _chapter_pages(len(pages) + 1, _blocks(_zip_read(archive, doc), budget))
+                )
             return book_title, pages
     except ValueError:
         raise
     except (zipfile.BadZipFile, OSError, RuntimeError):
         raise ValueError("invalid EPUB archive") from None
-
-

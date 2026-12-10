@@ -1,4 +1,5 @@
 """Deterministic Publishing Page Checker with local-only VLM queue dispatch."""
+
 from __future__ import annotations
 
 import hashlib
@@ -13,7 +14,16 @@ _SHA256_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 _LOCAL_BACKEND_RE = re.compile(r"\Alocal_[a-z0-9][a-z0-9_-]{0,63}\Z")
 _ED = tuple(
     re.compile(p, re.I)
-    for p in (r"\bTODO\b", r"\bTBD\b", r"\bFIXME\b", r"\bTK\b", r"\bXXX\b", r"\[INSERT", r"\?\?\?", r"lorem\s+ipsum")
+    for p in (
+        r"\bTODO\b",
+        r"\bTBD\b",
+        r"\bFIXME\b",
+        r"\bTK\b",
+        r"\bXXX\b",
+        r"\[INSERT",
+        r"\?\?\?",
+        r"lorem\s+ipsum",
+    )
 )
 
 
@@ -139,7 +149,12 @@ class PageGeometry:
         object.__setattr__(self, "trim_height_pt", th)
         mt, mb, mi, mo = (
             _num(v)
-            for v in (self.margin_top_pt, self.margin_bottom_pt, self.margin_inside_pt, self.margin_outside_pt)
+            for v in (
+                self.margin_top_pt,
+                self.margin_bottom_pt,
+                self.margin_inside_pt,
+                self.margin_outside_pt,
+            )
         )
         if mi + mo >= tw or mt + mb >= th:
             raise ValueError("margins exceed trim area")
@@ -147,9 +162,13 @@ class PageGeometry:
         object.__setattr__(self, "margin_bottom_pt", mb)
         object.__setattr__(self, "margin_inside_pt", mi)
         object.__setattr__(self, "margin_outside_pt", mo)
-        if not isinstance(self.lines, tuple) or not all(isinstance(ln, PageLine) for ln in self.lines):
+        if not isinstance(self.lines, tuple) or not all(
+            isinstance(ln, PageLine) for ln in self.lines
+        ):
             raise ValueError("lines must be tuple of PageLine")
-        if not isinstance(self.images, tuple) or not all(isinstance(im, PageImage) for im in self.images):
+        if not isinstance(self.images, tuple) or not all(
+            isinstance(im, PageImage) for im in self.images
+        ):
             raise ValueError("images must be tuple of PageImage")
         _strict_bool(self.is_blank, "is_blank")
         _strict_bool(self.chapter_start, "chapter_start")
@@ -166,11 +185,23 @@ class PageFinding:
 
 def _safe(page: PageGeometry) -> tuple[float, float, float, float]:
     if page.page_num % 2:
-        return page.margin_inside_pt, page.margin_top_pt, page.trim_width_pt - page.margin_outside_pt, page.trim_height_pt - page.margin_bottom_pt
-    return page.margin_outside_pt, page.margin_top_pt, page.trim_width_pt - page.margin_inside_pt, page.trim_height_pt - page.margin_bottom_pt
+        return (
+            page.margin_inside_pt,
+            page.margin_top_pt,
+            page.trim_width_pt - page.margin_outside_pt,
+            page.trim_height_pt - page.margin_bottom_pt,
+        )
+    return (
+        page.margin_outside_pt,
+        page.margin_top_pt,
+        page.trim_width_pt - page.margin_inside_pt,
+        page.trim_height_pt - page.margin_bottom_pt,
+    )
 
 
-def _out(x0: float, y0: float, x1: float, y1: float, sx0: float, sy0: float, sx1: float, sy1: float) -> bool:
+def _out(
+    x0: float, y0: float, x1: float, y1: float, sx0: float, sy0: float, sx1: float, sy1: float
+) -> bool:
     return x0 < sx0 - TOL or x1 > sx1 + TOL or y0 < sy0 - TOL or y1 > sy1 + TOL
 
 
@@ -178,7 +209,9 @@ def _ov(a0: float, a1: float, b0: float, b1: float) -> float:
     return max(0.0, min(a1, b1) - max(a0, b0))
 
 
-def check_page(page: PageGeometry, *, min_dpi: float = 300.0, min_font_pt: float = 8.0) -> list[PageFinding]:
+def check_page(
+    page: PageGeometry, *, min_dpi: float = 300.0, min_font_pt: float = 8.0
+) -> list[PageFinding]:
     if not isinstance(page, PageGeometry):
         raise ValueError("page must be PageGeometry")
     min_dpi, min_font_pt = _num(min_dpi), _num(min_font_pt)
@@ -211,9 +244,19 @@ def check_page(page: PageGeometry, *, min_dpi: float = 300.0, min_font_pt: float
     if ls:
         ord_ls = sorted(ls, key=lambda x: (x.y0, x.x0))
         f, l = ord_ls[0], ord_ls[-1]
-        if f.paragraph_line_count is not None and f.line_in_paragraph is not None and f.paragraph_line_count >= 2 and f.line_in_paragraph == f.paragraph_line_count:
+        if (
+            f.paragraph_line_count is not None
+            and f.line_in_paragraph is not None
+            and f.paragraph_line_count >= 2
+            and f.line_in_paragraph == f.paragraph_line_count
+        ):
             out.append(PageFinding(pn, "WIDOW_LINE", "warn", "Widow line"))
-        if l.paragraph_line_count is not None and l.line_in_paragraph is not None and l.paragraph_line_count >= 2 and l.line_in_paragraph == 1:
+        if (
+            l.paragraph_line_count is not None
+            and l.line_in_paragraph is not None
+            and l.paragraph_line_count >= 2
+            and l.line_in_paragraph == 1
+        ):
             out.append(PageFinding(pn, "ORPHAN_LINE", "warn", "Orphan line"))
         if l.is_heading:
             out.append(PageFinding(pn, "HEADING_ORPHAN", "error", "Heading orphan"))
@@ -221,10 +264,18 @@ def check_page(page: PageGeometry, *, min_dpi: float = 300.0, min_font_pt: float
 
 
 def _fd(f: PageFinding) -> dict[str, object]:
-    return {"page_num": f.page_num, "code": f.code, "severity": f.severity, "message": f.message, "needs_vlm_review": f.needs_vlm_review}
+    return {
+        "page_num": f.page_num,
+        "code": f.code,
+        "severity": f.severity,
+        "message": f.message,
+        "needs_vlm_review": f.needs_vlm_review,
+    }
 
 
-def check_book_pages(pages, *, min_dpi: float = 300.0, min_font_pt: float = 8.0) -> dict[str, object]:
+def check_book_pages(
+    pages, *, min_dpi: float = 300.0, min_font_pt: float = 8.0
+) -> dict[str, object]:
     pl = list(pages)
     for pg in pl:
         if not isinstance(pg, PageGeometry):
@@ -242,7 +293,11 @@ def check_book_pages(pages, *, min_dpi: float = 300.0, min_font_pt: float = 8.0)
         if blank and pg.page_num != mx:
             nxt = by.get(pg.page_num + 1)
             if not (pg.page_num % 2 == 0 and nxt and nxt.chapter_start):
-                allf.append(PageFinding(pg.page_num, "UNEXPECTED_BLANK_PAGE", "warn", "Unexpected blank", True))
+                allf.append(
+                    PageFinding(
+                        pg.page_num, "UNEXPECTED_BLANK_PAGE", "warn", "Unexpected blank", True
+                    )
+                )
     ec = sum(1 for f in allf if f.severity == "error")
     wc = sum(1 for f in allf if f.severity == "warn")
     body: dict[str, object] = {
@@ -253,11 +308,15 @@ def check_book_pages(pages, *, min_dpi: float = 300.0, min_font_pt: float = 8.0)
         "findings": [_fd(f) for f in allf],
         "vlm_queue_pages": sorted({f.page_num for f in allf if f.needs_vlm_review}),
     }
-    body["report_sha256"] = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+    body["report_sha256"] = hashlib.sha256(
+        json.dumps(body, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
     return body
 
 
-def summarize_vlm_dispatch(report: dict, *, backend: str = "local_qwen3_vl_32b", max_vlm_pages: int = 25) -> dict[str, object]:
+def summarize_vlm_dispatch(
+    report: dict, *, backend: str = "local_qwen3_vl_32b", max_vlm_pages: int = 25
+) -> dict[str, object]:
     if type(report) is not dict:
         raise ValueError("report must be dict")
     max_vlm_pages = _pos_int(max_vlm_pages)
@@ -271,4 +330,9 @@ def summarize_vlm_dispatch(report: dict, *, backend: str = "local_qwen3_vl_32b",
         raise ValueError("invalid vlm_queue_pages")
     validated = [_pos_int(p) for p in q]
     sel = validated[:max_vlm_pages]
-    return {"backend": backend, "selected_pages": sel, "deferred_count": max(0, len(validated) - len(sel)), "report_sha256": sha}
+    return {
+        "backend": backend,
+        "selected_pages": sel,
+        "deferred_count": max(0, len(validated) - len(sel)),
+        "report_sha256": sha,
+    }

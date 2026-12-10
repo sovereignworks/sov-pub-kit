@@ -3,9 +3,7 @@ import hashlib
 import json
 from pathlib import Path
 
-_ALLOWED_CHANNELS = frozenset(
-    {"kdp_ebook", "wide_ebook", "kdp_print", "ingram_print"}
-)
+_ALLOWED_CHANNELS = frozenset({"kdp_ebook", "wide_ebook", "kdp_print", "ingram_print"})
 _PRINT_CHANNELS = frozenset({"kdp_print", "ingram_print"})
 _ASCII_DIGITS = frozenset("0123456789")
 
@@ -16,9 +14,7 @@ def validate_isbn13(isbn: str) -> str:
         raise ValueError("invalid ISBN-13")
     if not cleaned.startswith(("978", "979")):
         raise ValueError("invalid ISBN-13")
-    total = sum(
-        int(c) * (1 if i % 2 == 0 else 3) for i, c in enumerate(cleaned)
-    )
+    total = sum(int(c) * (1 if i % 2 == 0 else 3) for i, c in enumerate(cleaned))
     if total % 10 != 0:
         raise ValueError("invalid ISBN-13")
     return cleaned
@@ -66,7 +62,5 @@ def build_channel_packet(
         "artifact_sha256": artifact_sha256,
     }
     canonical = json.dumps(fields, sort_keys=True, separators=(",", ":"))
-    fields["packet_sha256"] = hashlib.sha256(
-        canonical.encode("utf-8")
-    ).hexdigest()
+    fields["packet_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     return fields

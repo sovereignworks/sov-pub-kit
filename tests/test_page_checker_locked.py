@@ -1,4 +1,5 @@
 """Locked oracle tests for sov_pub_kit.page_checker (deterministic layout + local VLM queue)."""
+
 from __future__ import annotations
 
 import copy
@@ -113,24 +114,58 @@ class PageCheckerLockedTests(unittest.TestCase):
         # Full-bleed image allowed outside margin only when bleed_allowed=True
         bleed_img = pc.PageImage("cover-art", 0.0, 0.0, 432.0, 648.0, dpi=300.0, bleed_allowed=True)
         self.assertEqual(pc.check_page(_page(1, lines=(), images=(bleed_img,))), [])
-        non_bleed = pc.PageImage("inline-fig", 0.0, 0.0, 432.0, 648.0, dpi=300.0, bleed_allowed=False)
-        self.assertIn("MARGIN_VIOLATION", [f.code for f in pc.check_page(_page(1, lines=(), images=(non_bleed,)))])
+        non_bleed = pc.PageImage(
+            "inline-fig", 0.0, 0.0, 432.0, 648.0, dpi=300.0, bleed_allowed=False
+        )
+        self.assertIn(
+            "MARGIN_VIOLATION",
+            [f.code for f in pc.check_page(_page(1, lines=(), images=(non_bleed,)))],
+        )
 
     def test_overlap_dpi_tiny_font_widow_orphan_heading_and_markers(self) -> None:
-        l1 = _line("Last line of previous paragraph.", y0=72.0, y1=86.0, paragraph_index=1, paragraph_line_count=4, line_in_paragraph=4)
-        l2 = _line("Overlapping TODO draft line", x0=60.0, y0=80.0, x1=300.0, y1=94.0, font_size_pt=6.5)
+        l1 = _line(
+            "Last line of previous paragraph.",
+            y0=72.0,
+            y1=86.0,
+            paragraph_index=1,
+            paragraph_line_count=4,
+            line_in_paragraph=4,
+        )
+        l2 = _line(
+            "Overlapping TODO draft line", x0=60.0, y0=80.0, x1=300.0, y1=94.0, font_size_pt=6.5
+        )
         l3 = _line("Chapter 2 Heading", y0=550.0, y1=568.0, is_heading=True)
         low_img = pc.PageImage("fig-low", 60.0, 200.0, 260.0, 350.0, dpi=144.0)
         pg = _page(1, lines=(l1, l2, l3), images=(low_img,))
         findings = pc.check_page(pg)
         codes = {f.code for f in findings}
-        self.assertTrue({"WIDOW_LINE", "TEXT_OVERLAP", "TINY_FONT", "EDITORIAL_MARKER", "HEADING_ORPHAN", "LOW_IMAGE_DPI"} <= codes)
+        self.assertTrue(
+            {
+                "WIDOW_LINE",
+                "TEXT_OVERLAP",
+                "TINY_FONT",
+                "EDITORIAL_MARKER",
+                "HEADING_ORPHAN",
+                "LOW_IMAGE_DPI",
+            }
+            <= codes
+        )
 
         # First line of a multi-line paragraph stranded at bottom -> ORPHAN_LINE
-        orphan_pg = _page(1, lines=(
-            _line("Normal line", y0=72.0, y1=86.0),
-            _line("First line of new paragraph", y0=560.0, y1=574.0, paragraph_index=5, paragraph_line_count=3, line_in_paragraph=1),
-        ))
+        orphan_pg = _page(
+            1,
+            lines=(
+                _line("Normal line", y0=72.0, y1=86.0),
+                _line(
+                    "First line of new paragraph",
+                    y0=560.0,
+                    y1=574.0,
+                    paragraph_index=5,
+                    paragraph_line_count=3,
+                    line_in_paragraph=1,
+                ),
+            ),
+        )
         self.assertIn("ORPHAN_LINE", {f.code for f in pc.check_page(orphan_pg)})
 
     def test_blank_page_rules_and_book_sequence_and_local_vlm_queue(self) -> None:
@@ -147,7 +182,9 @@ class PageCheckerLockedTests(unittest.TestCase):
         self.assertEqual(pages, before)
         self.assertEqual(rep["page_count"], 5)
         self.assertTrue(rep["ok"])  # warnings do not fail ok; only errors do
-        blank_pages = [f["page_num"] for f in rep["findings"] if f["code"] == "UNEXPECTED_BLANK_PAGE"]
+        blank_pages = [
+            f["page_num"] for f in rep["findings"] if f["code"] == "UNEXPECTED_BLANK_PAGE"
+        ]
         self.assertEqual(blank_pages, [4])
         self.assertEqual(rep["vlm_queue_pages"], [4])
         self.assertEqual(len(rep["report_sha256"]), 64)
@@ -161,7 +198,9 @@ class PageCheckerLockedTests(unittest.TestCase):
 
     def test_vlm_dispatch_is_local_only_and_capped(self) -> None:
         # Build 40 flagged pages, ensure dispatch caps at max_vlm_pages and refuses non-local backends
-        flagged_pages = [_page(i, lines=(_line(f"Page {i} has TODO marker"),)) for i in range(1, 41)]
+        flagged_pages = [
+            _page(i, lines=(_line(f"Page {i} has TODO marker"),)) for i in range(1, 41)
+        ]
         rep = pc.check_book_pages(flagged_pages)
         self.assertFalse(rep["ok"])
         dispatch = pc.summarize_vlm_dispatch(rep, backend="local_qwen3_vl_32b", max_vlm_pages=10)
@@ -176,8 +215,6 @@ class PageCheckerLockedTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pc.summarize_vlm_dispatch(rep, max_vlm_pages=0)
 
-
-
     def test_qa_r1_negative_margins_strict_bools_paragraph_meta_and_dispatch_ids(self) -> None:
         for kw in (
             {"margin_top_pt": -1.0},
@@ -185,7 +222,15 @@ class PageCheckerLockedTests(unittest.TestCase):
             {"margin_inside_pt": -5.0},
             {"margin_outside_pt": -20.0},
         ):
-            base = dict(page_num=1, trim_width_pt=432.0, trim_height_pt=648.0, margin_top_pt=54.0, margin_bottom_pt=54.0, margin_inside_pt=54.0, margin_outside_pt=36.0)
+            base = dict(
+                page_num=1,
+                trim_width_pt=432.0,
+                trim_height_pt=648.0,
+                margin_top_pt=54.0,
+                margin_bottom_pt=54.0,
+                margin_inside_pt=54.0,
+                margin_outside_pt=36.0,
+            )
             base.update(kw)
             with self.assertRaises(ValueError):
                 pc.PageGeometry(**base)

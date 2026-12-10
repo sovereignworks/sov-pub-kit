@@ -1,4 +1,5 @@
 """Strictly local-only OpenAI-compatible VLM client for flagged book page inspection."""
+
 from __future__ import annotations
 
 import http.client
@@ -11,8 +12,8 @@ import urllib.parse
 
 _LOCAL_BACKEND_RE = re.compile(r"\Alocal_[a-z0-9][a-z0-9_-]{0,63}\Z")
 _LOCAL_V4_NETS = (
-    ipaddress.IPv4Network((0x7F000000, 8)),   # loopback
-    ipaddress.IPv4Network((0x0A000000, 8)),   # RFC1918 /8
+    ipaddress.IPv4Network((0x7F000000, 8)),  # loopback
+    ipaddress.IPv4Network((0x0A000000, 8)),  # RFC1918 /8
     ipaddress.IPv4Network((0xAC100000, 12)),  # RFC1918 /12
     ipaddress.IPv4Network((0xC0A80000, 16)),  # RFC1918 /16
     ipaddress.IPv4Network((0x64400000, 10)),  # RFC6598 shared/CGNAT
@@ -38,12 +39,19 @@ def _is_local_ip(addr: str) -> bool:
     return any(ip in net for net in _LOCAL_V6_NETS)
 
 
-def validate_local_endpoint(endpoint_url: str, *, resolve_fn=socket.getaddrinfo) -> tuple[str, str, int, str, str]:
+def validate_local_endpoint(
+    endpoint_url: str, *, resolve_fn=socket.getaddrinfo
+) -> tuple[str, str, int, str, str]:
     """Validate http(s) URL and return (scheme, host, port, base_path, pinned_ip)."""
     if not isinstance(endpoint_url, str) or not endpoint_url.strip():
         raise LocalVlmPolicyError("endpoint_url must be non-empty")
     parsed = urllib.parse.urlsplit(endpoint_url.strip())
-    if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+    ):
         raise LocalVlmPolicyError("endpoint_url must be http(s) without embedded credentials")
     if parsed.query or parsed.fragment:
         raise LocalVlmPolicyError("endpoint_url must not include query or fragment")
@@ -77,19 +85,36 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(raw_sock, server_hostname=self._server_hostname)
 
 
-def _post_pinned(scheme: str, host: str, port: int, pinned_ip: str, path: str, body: bytes, timeout_s: int) -> bytes:
+def _post_pinned(
+    scheme: str, host: str, port: int, pinned_ip: str, path: str, body: bytes, timeout_s: int
+) -> bytes:
     """Send POST directly to pinned_ip (no re-resolve, no ambient proxy, no redirects)."""
     conn = (
         _PinnedHTTPSConnection(pinned_ip, port, host, timeout_s)
         if scheme == "https"
         else http.client.HTTPConnection(pinned_ip, port=port, timeout=timeout_s)
     )
-    host_hdr = f"{host}:{port}" if (scheme == "http" and port != 80) or (scheme == "https" and port != 443) else host
+    host_hdr = (
+        f"{host}:{port}"
+        if (scheme == "http" and port != 80) or (scheme == "https" and port != 443)
+        else host
+    )
     try:
-        conn.request("POST", path, body=body, headers={"Host": host_hdr, "Content-Type": "application/json", "Accept": "application/json"})
+        conn.request(
+            "POST",
+            path,
+            body=body,
+            headers={
+                "Host": host_hdr,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+        )
         resp = conn.getresponse()
         if resp.status != 200:
-            raise LocalVlmPolicyError(f"local VLM endpoint returned HTTP {resp.status} (redirects disabled)")
+            raise LocalVlmPolicyError(
+                f"local VLM endpoint returned HTTP {resp.status} (redirects disabled)"
+            )
         raw = resp.read(_MAX_RESP_BYTES + 1)
         if len(raw) > _MAX_RESP_BYTES:
             raise LocalVlmPolicyError("VLM response exceeded byte cap")
@@ -111,9 +136,15 @@ def inspect_flagged_pages_local(
     """Inspect flagged pages against a strictly local OpenAI-compatible VLM server."""
     if not isinstance(backend, str) or _LOCAL_BACKEND_RE.fullmatch(backend) is None:
         raise LocalVlmPolicyError(f"non-local VLM backend rejected: {backend!r}")
-    if isinstance(max_pages, bool) or not isinstance(max_pages, int) or not 1 <= max_pages <= _MAX_VLM_PAGES:
+    if (
+        isinstance(max_pages, bool)
+        or not isinstance(max_pages, int)
+        or not 1 <= max_pages <= _MAX_VLM_PAGES
+    ):
         raise LocalVlmPolicyError("max_pages must be 1..25")
-    scheme, host, port, base_path, pinned_ip = validate_local_endpoint(endpoint_url, resolve_fn=resolve_fn)
+    scheme, host, port, base_path, pinned_ip = validate_local_endpoint(
+        endpoint_url, resolve_fn=resolve_fn
+    )
     batch = list(flagged_pages[:max_pages])
     results: list[dict] = []
     req_path = f"{base_path}/v1/chat/completions"
@@ -123,7 +154,14 @@ def inspect_flagged_pages_local(
             f"Inspect book page {page_num} summary for layout defects (margins, overlap, orphans, stray markers). "
             f"Reply with concise JSON {{'ok': bool, 'notes': str}}.\nContext: {json.dumps(item, sort_keys=True)[:1500]}"
         )
-        body = json.dumps({"model": model, "temperature": 0.0, "max_tokens": 256, "messages": [{"role": "user", "content": prompt}]}).encode("utf-8")
+        body = json.dumps(
+            {
+                "model": model,
+                "temperature": 0.0,
+                "max_tokens": 256,
+                "messages": [{"role": "user", "content": prompt}],
+            }
+        ).encode("utf-8")
         raw = _post_pinned(scheme, host, port, pinned_ip, req_path, body, timeout_s)
         data = json.loads(raw.decode("utf-8"))
         content = data.get("choices", [{}])[0].get("message", {}).get("content", "")

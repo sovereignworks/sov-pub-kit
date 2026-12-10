@@ -1,4 +1,5 @@
 """Regression tests covering publishing QA findings."""
+
 import hashlib
 import json
 import shutil
@@ -11,7 +12,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from sov_pub_kit.channels import BookSpec
-from sov_pub_kit.print_pdf import check_pdf_text_parity, clean_chapter_title, compile_print_pdf, render_typst_source
+from sov_pub_kit.print_pdf import (
+    check_pdf_text_parity,
+    clean_chapter_title,
+    compile_print_pdf,
+    render_typst_source,
+)
 from sov_pub_kit.publishing import Chapter, build_epub3, run_preflight
 from sov_pub_kit.radar import RadarFinding, SceneInput, finding_fingerprint, run_radar
 
@@ -29,7 +35,9 @@ class PublishingQaRegressionTests(unittest.TestCase):
             build_epub3("Book", "Author", "en", [Chapter("toc", "T", "x")], self.root / "r1.epub")
         with self.assertRaises(ValueError):
             build_epub3(
-                "Book", "Author", "en",
+                "Book",
+                "Author",
+                "en",
                 [Chapter("ch01", "A", "x"), Chapter("ch01", "B", "y")],
                 self.root / "r2.epub",
             )
@@ -80,7 +88,7 @@ class PublishingQaRegressionTests(unittest.TestCase):
         container = (
             '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">'
             '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>'
-            '</rootfiles></container>'
+            "</rootfiles></container>"
         )
         opf = (
             '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="b">'
@@ -106,7 +114,7 @@ class PublishingQaRegressionTests(unittest.TestCase):
         container = (
             '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0">'
             '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>'
-            '</rootfiles></container>'
+            "</rootfiles></container>"
         )
         opf = (
             '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="b">'
@@ -133,8 +141,16 @@ class PublishingQaRegressionTests(unittest.TestCase):
 
     def test_print_pdf_collectors_edition_and_live_page_check(self):
         self.assertEqual(clean_chapter_title("03-rats-in-the-walls", ""), ("Rats in the Walls", ""))
-        self.assertEqual(clean_chapter_title("01-foo", "# The Real Title\n\nBody text."), ("The Real Title", "Body text."))
-        spec = BookSpec(title="Tales of the Night", author="H. P. Lovecraft", language="en", trim_inches=(6.0, 9.0))
+        self.assertEqual(
+            clean_chapter_title("01-foo", "# The Real Title\n\nBody text."),
+            ("The Real Title", "Body text."),
+        )
+        spec = BookSpec(
+            title="Tales of the Night",
+            author="H. P. Lovecraft",
+            language="en",
+            trim_inches=(6.0, 9.0),
+        )
         paragraph = (
             "Across the silent valley Randolph followed the river toward Arkham. "
             "The ancient houses stood beneath a pale moon, their windows dark and still. "
@@ -144,16 +160,32 @@ class PublishingQaRegressionTests(unittest.TestCase):
         body = "\n\n".join([paragraph] * 24)
         chapters = [
             Chapter("rats", "03-rats-in-the-walls", body),
-            Chapter("dream", "01-foo", "# The Real Title\n\n" + body + "\n\n## The Return\n\n" + paragraph),
+            Chapter(
+                "dream",
+                "01-foo",
+                "# The Real Title\n\n" + body + "\n\n## The Return\n\n" + paragraph,
+            ),
         ]
         terms = ("Arkham", "Randolph")
         source = render_typst_source(spec, chapters, index_terms=terms)
-        for marker in ("Half-Title", "Contents", "<ch-end>", "<ch-start>", "Index & Chronology", "About the Author & Colophon", "leading: 0.74em, spacing: 0.74em", "Rats in the Walls", "The Real Title"):
+        for marker in (
+            "Half-Title",
+            "Contents",
+            "<ch-end>",
+            "<ch-start>",
+            "Index & Chronology",
+            "About the Author & Colophon",
+            "leading: 0.74em, spacing: 0.74em",
+            "Rats in the Walls",
+            "The Real Title",
+        ):
             self.assertIn(marker, source)
         self.assertNotIn("03-rats", source)
         self.assertNotIn("01-foo", source)
         self.assertNotIn("\\# The Real Title", source)
-        self.assertIn("Ch \\*1", render_typst_source(spec, [Chapter("literal", "Ch *1", paragraph)]))
+        self.assertIn(
+            "Ch \\*1", render_typst_source(spec, [Chapter("literal", "Ch *1", paragraph)])
+        )
         exe = shutil.which("typst")
         fallback = Path.home() / ".local" / "bin" / "typst"
         if exe is None and fallback.is_file():
@@ -194,9 +226,20 @@ class PublishingQaRegressionTests(unittest.TestCase):
         first = run_radar("book", [scene])
         self.assertEqual(len(first["findings"]), 1)
         fp = first["findings"][0]["fingerprint"]
-        expected = finding_fingerprint(RadarFinding("POV_PERSON_DRIFT", "warn", "s1", 1, "Narrative perspective differs from the scene POV.", "I walked to the harbor."))
+        expected = finding_fingerprint(
+            RadarFinding(
+                "POV_PERSON_DRIFT",
+                "warn",
+                "s1",
+                1,
+                "Narrative perspective differs from the scene POV.",
+                "I walked to the harbor.",
+            )
+        )
         self.assertEqual(fp, expected)
-        shifted = SceneInput("s1", "\n\nThe harbor was quiet.\nI walked to the harbor.", person="third", tense="past")
+        shifted = SceneInput(
+            "s1", "\n\nThe harbor was quiet.\nI walked to the harbor.", person="third", tense="past"
+        )
         moved = run_radar("book", [shifted])
         self.assertEqual(len(moved["findings"]), 1)
         self.assertNotEqual(moved["findings"][0]["line_num"], first["findings"][0]["line_num"])
@@ -211,7 +254,9 @@ class PublishingQaRegressionTests(unittest.TestCase):
             exe = str(fallback)
         if exe is None or shutil.which("pdftotext") is None:
             self.skipTest("Typst and pdftotext required for live PDF parity check")
-        spec = BookSpec(title="Harbor Tales", author="Marina Ellis", language="en", trim_inches=(6.0, 9.0))
+        spec = BookSpec(
+            title="Harbor Tales", author="Marina Ellis", language="en", trim_inches=(6.0, 9.0)
+        )
         paragraph = (
             "Marina walked toward the harbor lighthouse before dawn. "
             "Calm waves rolled over dark stones beside the pier. "
@@ -219,13 +264,22 @@ class PublishingQaRegressionTests(unittest.TestCase):
             "Marina listened to distant bells and watched clouds gather beyond the headland."
         )
         body = "\n\n".join([paragraph] * 8)
-        chapters = [Chapter("ch01", "Harbor Dawn", "# Harbor Dawn\n\n" + body), Chapter("ch02", "Harbor Return", "# Harbor Return\n\n" + body)]
+        chapters = [
+            Chapter("ch01", "Harbor Dawn", "# Harbor Dawn\n\n" + body),
+            Chapter("ch02", "Harbor Return", "# Harbor Return\n\n" + body),
+        ]
         out = self.root / "parity.pdf"
         compile_print_pdf(spec, chapters, out, typst_bin=exe)
         report = check_pdf_text_parity(out, chapters)
         self.assertTrue(report["ok"], report)
         self.assertGreaterEqual(report["token_recall"], 0.90)
-        bogus = [Chapter("bogus", "Bogus", "# Bogus\n\nZebra xylophone quasar vortex krypton jambalaya zephyr onyx puzzle wandered ultraviolet meadows.")]
+        bogus = [
+            Chapter(
+                "bogus",
+                "Bogus",
+                "# Bogus\n\nZebra xylophone quasar vortex krypton jambalaya zephyr onyx puzzle wandered ultraviolet meadows.",
+            )
+        ]
         mismatched = check_pdf_text_parity(out, bogus)
         self.assertFalse(mismatched["ok"], mismatched)
 

@@ -39,7 +39,12 @@ class LiveServerTests(unittest.TestCase):
     def test_endpoints(self) -> None:
         with TemporaryDirectory() as td:
             root = Path(td)
-            book = {"book_title": "<script>alert(1)</script>", "page_count": 12, "errors": 0, "warnings": 1}
+            book = {
+                "book_title": "<script>alert(1)</script>",
+                "page_count": 12,
+                "errors": 0,
+                "warnings": 1,
+            }
             (root / "good.json").write_text(json.dumps(book), encoding="utf-8")
             (root / "bad.json").write_text("{not json", encoding="utf-8")
             (root / "link.json").symlink_to(root / "good.json")
@@ -47,7 +52,9 @@ class LiveServerTests(unittest.TestCase):
             self.assertEqual(len(direct["books"]), 1)
             self.assertIn("bad.json", direct["rejected"])
             self.assertIn("link.json", direct["rejected"])
-            server = create_server("127.0.0.1", 0, reports_dir=root, git_sha="abc1234", poppler_version="pdftotext 1.0")
+            server = create_server(
+                "127.0.0.1", 0, reports_dir=root, git_sha="abc1234", poppler_version="pdftotext 1.0"
+            )
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             base = f"http://127.0.0.1:{server.server_address[1]}"
@@ -55,7 +62,10 @@ class LiveServerTests(unittest.TestCase):
                 status, ctype, body = _fetch(base + "/health")
                 self.assertEqual((status, ctype), (200, "application/json"))
                 health = json.loads(body)
-                self.assertEqual((health["ok"], health["service"], health["git_sha"]), (True, "sov-pub-kit", "abc1234"))
+                self.assertEqual(
+                    (health["ok"], health["service"], health["git_sha"]),
+                    (True, "sov-pub-kit", "abc1234"),
+                )
                 status, _, body = _fetch(base + "/api/reports")
                 self.assertEqual(status, 200)
                 self.assertEqual(json.loads(body)["books"][0]["page_count"], 12)

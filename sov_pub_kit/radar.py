@@ -60,7 +60,9 @@ class RadarFinding:
 
 
 def finding_fingerprint(finding: RadarFinding) -> str:
-    return hashlib.sha256(f"{finding.code}|{finding.scene_id}|{finding.excerpt.strip().lower()}".encode()).hexdigest()[:16]
+    return hashlib.sha256(
+        f"{finding.code}|{finding.scene_id}|{finding.excerpt.strip().lower()}".encode()
+    ).hexdigest()[:16]
 
 
 def _nonempty(value, field):
@@ -71,7 +73,8 @@ def _nonempty(value, field):
 _PERSON = re.compile(r"\bI\b|(?i:\b(me|my|mine|myself|we|us|our|ours)\b)")
 _MIND = re.compile(
     r"\b(he|she|they)\s+(?:secretly\s+|silently\s+|inwardly\s+)?"
-    r"(thought|knew|felt|wondered|realized|believed|hoped|feared)\b", re.I
+    r"(thought|knew|felt|wondered|realized|believed|hoped|feared)\b",
+    re.I,
 )
 _PRESENT = re.compile(
     r"(?i:\b(?:he|she)\s+(?:walks|runs|opens|closes|stares|looks|whispers|"
@@ -81,7 +84,8 @@ _PRESENT = re.compile(
 )
 _PAST = re.compile(
     r"\b(?:I|he|she|they)\s+(?:walked|ran|opened|closed|stared|looked|"
-    r"whispered|shouted|reached|grabbed|stepped|turned|stood|sat|was|were)\b", re.I
+    r"whispered|shouted|reached|grabbed|stepped|turned|stood|sat|was|were)\b",
+    re.I,
 )
 _ACTION = (
     r"\s+(?:said|asked|replied|whispered|shouted|walked|stepped|entered|"
@@ -100,12 +104,24 @@ def _narrative(scene, line, number):
     else:
         pattern, code = _MIND, "HEAD_HOPPING"
     if pattern.search(narrative):
-        yield RadarFinding(code, "warn", scene.scene_id, number,
-                           "Narrative perspective differs from the scene POV.", line)
+        yield RadarFinding(
+            code,
+            "warn",
+            scene.scene_id,
+            number,
+            "Narrative perspective differs from the scene POV.",
+            line,
+        )
     pattern = _PRESENT if scene.tense == "past" else _PAST
     if pattern.search(narrative):
-        yield RadarFinding("TENSE_DRIFT", "warn", scene.scene_id, number,
-                           f"Narrative verb differs from {scene.tense} tense.", line)
+        yield RadarFinding(
+            "TENSE_DRIFT",
+            "warn",
+            scene.scene_id,
+            number,
+            f"Narrative verb differs from {scene.tense} tense.",
+            line,
+        )
 
 
 def _presence(scene, line, number, known_characters):
@@ -113,12 +129,21 @@ def _presence(scene, line, number, known_characters):
     present_set = set(scene.present_characters)
     candidates = [(name, "DEAD_CHARACTER_ACTION") for name in scene.dead_characters]
     if present_set:
-        candidates.extend((name, "ABSENT_CHARACTER") for name in known_characters
-                          if name not in present_set and name not in dead_set)
+        candidates.extend(
+            (name, "ABSENT_CHARACTER")
+            for name in known_characters
+            if name not in present_set and name not in dead_set
+        )
     for name, code in candidates:
         if re.search(rf"\b{re.escape(name)}" + _ACTION, line, re.I):
-            yield RadarFinding(code, "error", scene.scene_id, number,
-                               f"{name} acts despite being marked dead or absent.", line)
+            yield RadarFinding(
+                code,
+                "error",
+                scene.scene_id,
+                number,
+                f"{name} acts despite being marked dead or absent.",
+                line,
+            )
 
 
 def _edge_map(travel_edges):
@@ -144,16 +169,22 @@ def _travel(prev, cur, edges):
     elapsed = cur.time_minutes - prev.time_minutes
     if elapsed < min_m:
         for name in shared:
-            message = (f"{name} travels from {prev.location_id} to {cur.location_id} "
-                       f"in {elapsed} minutes, requiring at least {min_m} minutes.")
+            message = (
+                f"{name} travels from {prev.location_id} to {cur.location_id} "
+                f"in {elapsed} minutes, requiring at least {min_m} minutes."
+            )
             yield RadarFinding("IMPOSSIBLE_TRAVEL", "error", cur.scene_id, 1, message, "")
 
 
-def run_radar(book_id: str, scenes: Sequence[SceneInput], *,
-              known_characters: Sequence[str] = (),
-              travel_edges: Sequence[TravelEdge] = (),
-              dismissed: set[tuple[str, str, int]] | None = None,
-              dismissed_fingerprints: set[str] | None = None) -> dict:
+def run_radar(
+    book_id: str,
+    scenes: Sequence[SceneInput],
+    *,
+    known_characters: Sequence[str] = (),
+    travel_edges: Sequence[TravelEdge] = (),
+    dismissed: set[tuple[str, str, int]] | None = None,
+    dismissed_fingerprints: set[str] | None = None,
+) -> dict:
     findings = []
     edges = _edge_map(travel_edges)
     for index, scene in enumerate(scenes):
@@ -163,7 +194,12 @@ def run_radar(book_id: str, scenes: Sequence[SceneInput], *,
         if index:
             findings.extend(_travel(scenes[index - 1], scene, edges))
     excluded = dismissed or set()
-    findings = [f for f in findings if (f.code, f.scene_id, f.line_num) not in excluded and finding_fingerprint(f) not in (dismissed_fingerprints or set())]
+    findings = [
+        f
+        for f in findings
+        if (f.code, f.scene_id, f.line_num) not in excluded
+        and finding_fingerprint(f) not in (dismissed_fingerprints or set())
+    ]
     error_count = sum(f.severity == "error" for f in findings)
     report = {
         "schema_version": 1,
@@ -184,8 +220,9 @@ def _write_report(path, report):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
-                                         dir=path.parent, delete=False) as stream:
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", newline="\n", dir=path.parent, delete=False
+        ) as stream:
             temporary = Path(stream.name)
             stream.write(json.dumps(report, sort_keys=True, indent=2) + "\n")
         os.replace(temporary, path)
@@ -207,7 +244,8 @@ def main(argv: list[str] | None = None) -> int:
             fields[key] = tuple(fields.get(key, ()))
         scenes.append(SceneInput(**fields))
     report = run_radar(
-        data["book_id"], scenes,
+        data["book_id"],
+        scenes,
         known_characters=data.get("known_characters", ()),
         travel_edges=[TravelEdge(**edge) for edge in data.get("travel_edges", ())],
         dismissed={tuple(item) for item in data.get("dismissed", ())},

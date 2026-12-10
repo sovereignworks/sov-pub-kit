@@ -11,3 +11,7 @@ dependencies = []
 
 [tool.setuptools.packages.find]
 include = ["sov_pub_kit*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

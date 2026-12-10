@@ -1,4 +1,5 @@
 """Zero-dependency Linux Publishing core: balance accounting, EPUB3 builder, and preflight gate."""
+
 from __future__ import annotations
 
 import hashlib
@@ -125,7 +126,9 @@ def _markdown_body(md: str) -> str:
             flush()
             lvl = len(hm.group(1))
             text = hm.group(2).strip()
-            blocks.append(f'<h{lvl} id="{_unique_slug(text, used_ids)}">{html.escape(text)}</h{lvl}>')
+            blocks.append(
+                f'<h{lvl} id="{_unique_slug(text, used_ids)}">{html.escape(text)}</h{lvl}>'
+            )
             continue
         para.append(line)
     flush()
@@ -158,12 +161,14 @@ def apply_corrections_and_balance(
             if cor.approved:
                 if cor.find and cor.find in text:
                     text = text.replace(cor.find, cor.replace)
-                    applied.append({
-                        "chapter_id": cor.chapter_id,
-                        "find": cor.find,
-                        "replace": cor.replace,
-                        "reason": cor.reason,
-                    })
+                    applied.append(
+                        {
+                            "chapter_id": cor.chapter_id,
+                            "find": cor.find,
+                            "replace": cor.replace,
+                            "reason": cor.reason,
+                        }
+                    )
             else:
                 skipped += 1
         out.append(Chapter(ch.chapter_id, ch.title, _strip_edge_scenes(text)))
@@ -191,17 +196,23 @@ def build_epub3(
         'media-type="application/oebps-package+xml"/></rootfiles></container>'
     ).encode("utf-8")
 
-    manifest_items = ['<item id="nav" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/>']
+    manifest_items = [
+        '<item id="nav" href="toc.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+    ]
     spine_items: list[str] = []
     toc_rows: list[str] = []
     chapter_entries: list[tuple[str, bytes]] = []
     for idx, ch in enumerate(chapters, 1):
         item_id = f"ch-{idx}"
         href = f"{ch.chapter_id}.xhtml"
-        manifest_items.append(f'<item id="{item_id}" href="{href}" media-type="application/xhtml+xml"/>')
+        manifest_items.append(
+            f'<item id="{item_id}" href="{href}" media-type="application/xhtml+xml"/>'
+        )
         spine_items.append(f'<itemref idref="{item_id}"/>')
         toc_rows.append(f'<li><a href="{href}">{html.escape(ch.title)}</a></li>')
-        chapter_entries.append((f"OEBPS/{href}", _xhtml(ch.title, _markdown_body(ch.markdown), language)))
+        chapter_entries.append(
+            (f"OEBPS/{href}", _xhtml(ch.title, _markdown_body(ch.markdown), language))
+        )
 
     opf = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -218,7 +229,11 @@ def build_epub3(
         "</package>"
     ).encode("utf-8")
 
-    toc = _xhtml("Contents", f'<nav epub:type="toc"><h1>Contents</h1><ol>{"".join(toc_rows)}</ol></nav>', language)
+    toc = _xhtml(
+        "Contents",
+        f'<nav epub:type="toc"><h1>Contents</h1><ol>{"".join(toc_rows)}</ol></nav>',
+        language,
+    )
 
     with zipfile.ZipFile(path, "w") as zf:
         zf.writestr("mimetype", MIME, compress_type=zipfile.ZIP_STORED)
@@ -359,7 +374,11 @@ def _validate_epub_archive(zf: zipfile.ZipFile, blockers: list[str]) -> list[tup
         if nav_mtype != "application/xhtml+xml" or nav_path not in parsed_xhtml:
             blockers.append(f"navigation document {nav_path} must be valid XHTML")
         else:
-            navs = [n for n in parsed_xhtml[nav_path].iter(f"{{{X}}}nav") if "toc" in (n.get(f"{{{E}}}type") or "").split()]
+            navs = [
+                n
+                for n in parsed_xhtml[nav_path].iter(f"{{{X}}}nav")
+                if "toc" in (n.get(f"{{{E}}}type") or "").split()
+            ]
             if not navs:
                 blockers.append(f"navigation document {nav_path} missing nav[epub:type='toc']")
 

@@ -1,4 +1,5 @@
 """Real-PDF page geometry extraction via bounded Poppler `pdftotext -bbox-layout`."""
+
 from __future__ import annotations
 
 import math
@@ -67,7 +68,9 @@ def _strip_poppler_prolog_doctype(xml_bytes: bytes) -> bytes:
     if idx == -1:
         return xml_bytes
     prefix = xml_bytes[:idx].lstrip(b"\xef\xbb\xbf \t\r\n").rstrip(b" \t\r\n")
-    if prefix == b"" or (prefix.startswith(b"<?xml") and prefix.endswith(b"?>") and b"<" not in prefix[1:]):
+    if prefix == b"" or (
+        prefix.startswith(b"<?xml") and prefix.endswith(b"?>") and b"<" not in prefix[1:]
+    ):
         return xml_bytes[:idx] + xml_bytes[idx + len(_POPPLER_XHTML_DOCTYPE) :]
     return xml_bytes
 
@@ -83,14 +86,21 @@ def parse_bbox_layout_xml(xml_bytes: bytes) -> list[PageGeometry]:
             continue
         if len(pages) >= _MAX_PAGES:
             raise ValueError("PDF exceeds maximum page count")
-        w, h = _fnum(el.attrib.get("width", "432.0"), "width"), _fnum(el.attrib.get("height", "648.0"), "height")
+        w, h = (
+            _fnum(el.attrib.get("width", "432.0"), "width"),
+            _fnum(el.attrib.get("height", "648.0"), "height"),
+        )
         if w <= 0 or h <= 0:
             raise ValueError("invalid page dimensions in bbox XML")
         plines: list[PageLine] = []
         for sub in el.iter():
             if _local(sub.tag) != "line":
                 continue
-            words = [w_el.text.strip() for w_el in sub.iter() if _local(w_el.tag) == "word" and w_el.text and w_el.text.strip()]
+            words = [
+                w_el.text.strip()
+                for w_el in sub.iter()
+                if _local(w_el.tag) == "word" and w_el.text and w_el.text.strip()
+            ]
             text = " ".join(words).strip()
             if not text:
                 continue
@@ -99,8 +109,20 @@ def parse_bbox_layout_xml(xml_bytes: bytes) -> list[PageGeometry]:
             if x1 < x0 or y1 < y0:
                 raise ValueError("inverted line bounding box in bbox XML")
             font_pt = max(6.0, round((y1 - y0) * 0.85, 2))
-            plines.append(PageLine(text=text, x0=x0, y0=y0, x1=x1, y1=y1, font_size_pt=font_pt, is_heading=font_pt >= 14.0))
-        pages.append(PageGeometry(len(pages) + 1, w, h, 54.0, 54.0, 54.0, 54.0, lines=tuple(plines)))
+            plines.append(
+                PageLine(
+                    text=text,
+                    x0=x0,
+                    y0=y0,
+                    x1=x1,
+                    y1=y1,
+                    font_size_pt=font_pt,
+                    is_heading=font_pt >= 14.0,
+                )
+            )
+        pages.append(
+            PageGeometry(len(pages) + 1, w, h, 54.0, 54.0, 54.0, 54.0, lines=tuple(plines))
+        )
     if not pages:
         raise ValueError("bbox-layout XML contained no pages")
     return pages
