@@ -1,7 +1,14 @@
 servers:
   publish_desk:
     command: ["python3", "-m", "sov_pub_kit.mcp_server"]
-    env_allowlist: ["SOV_PUBLISH_DATA_DIR", "SOV_PUBLISH_COVER_ROOTS"]
+    env_allowlist:
+      [
+        "SOV_PUBLISH_DATA_DIR",
+        "SOV_PUBLISH_COVER_ROOTS",
+        "SOV_WP_ALLOWED_HOSTS",
+        "SOV_WP_USERNAME",
+        "SOV_WP_APP_PASSWORD",
+      ]
 
 ui_resources:
   - uri: "ui://publish-desk/release-card"
@@ -110,14 +117,12 @@ tools:
   - name: "publish.wordpress_post"
     server: "publish_desk"
     data_class: "release_export"
-    description: "Tier-2 confirmed WordPress REST v2 draft/publish adapter for sov.article.bundle@1 (defaults to zero-network dry_run)."
+    description: "Tier-2 confirmed WordPress REST v2 draft/publish adapter for a verified compiled article slug (server-side env credentials, defaults to zero-network dry_run)."
     input_schema:
       type: object
-      required: ["bundle", "site_url"]
+      required: ["slug", "site_url"]
       properties:
-        bundle: { type: object }
+        slug: { type: string }
         site_url: { type: string }
-        username: { type: string }
-        app_password: { type: string }
         status: { type: string }
         dry_run: { type: boolean }

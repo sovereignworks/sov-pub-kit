@@ -22,6 +22,7 @@ from sov_pub_kit.sov_validate import (
     validate_book_brief,
     validate_release_artifacts,
 )
+from sov_pub_kit.wordpress_rest import build_article_tool_handlers
 
 __all__ = [
     "PublishDeskStore",
@@ -344,9 +345,6 @@ class PublishDeskStore:
             "file_count": len(files_manifest) + 1,
             "validation": validation,
         }
-
-
-from sov_pub_kit.wordpress_rest import build_article_tool_handlers
 
 
 def build_publish_tool_handlers(

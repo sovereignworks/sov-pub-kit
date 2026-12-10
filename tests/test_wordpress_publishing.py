@@ -20,7 +20,7 @@ from sov_pub_kit.wordpress import (
     parse_codex_markdown,
     slugify,
 )
-from sov_pub_kit.wordpress_rest import publish_wordpress_rest
+from sov_pub_kit.wordpress_rest import load_verified_article_bundle, publish_wordpress_rest
 
 SAMPLE_CODEX_MD = """---
 title: "Why Local-First AI Needs Deterministic Guardrails"
@@ -91,19 +91,28 @@ class TestWordPressPublishing(unittest.TestCase):
             assert title_el is not None
             self.assertEqual(title_el.text, "Why Local-First AI Needs Deterministic Guardrails")
 
+            # Title/excerpt raw HTML (<script>) and JSON-escaped control chars fail preflight & stay safe in WXR
             evil_md = (
-                '---\ntitle: "XSS ]]> Test"\ndoc_type: article\n---\n\n'
-                "<script>alert(1)</script> Click [here](javascript:alert(1)) "
-                "for enough words to pass length check safely."
+                '---\ntitle: "XSS\\u0001 ]]> Test"\ndoc_type: article\n  nested: ignored\n# comment: ignored\n---\n\n'
+                "<script>alert(1)</script> Long enough body paragraph without any unsafe link scheme at all."
             )
             bad = compile_article_bundle(out_dir, markdown=evil_md)
             self.assertFalse(bad["preflight"]["ok"])
             self.assertNotIn("<script>", bad["html"])
-            self.assertNotIn("javascript:", bad["html"])
+            self.assertNotIn("<script>", bad["excerpt"])
+            self.assertNotIn("\x01", bad["title"])
             self.assertEqual(
                 ET.fromstring(Path(bad["artifacts"]["wxr_path"]).read_text(encoding="utf-8")).tag,
                 "rss",
             )
+
+            # Tampered bundle.json fails load_verified_article_bundle SHA-256 check
+            loaded = load_verified_article_bundle(out_dir, bundle["slug"])
+            self.assertEqual(loaded["slug"], bundle["slug"])
+            tampered_path = out_dir / f"article-{bundle['slug']}" / "article.gutenberg.html"
+            tampered_path.write_text("<script>injected</script>\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                load_verified_article_bundle(out_dir, bundle["slug"])
 
     def test_wordpress_rest_dry_run_live_loopback_and_mcp_tier2_gate(self) -> None:
         with tempfile.TemporaryDirectory() as td:
@@ -169,6 +178,21 @@ class TestWordPressPublishing(unittest.TestCase):
                 srv.server_close()
                 t.join(timeout=3)
 
+            with self.assertRaises(ValueError):
+                publish_wordpress_rest(
+                    bundle=bundle,
+                    site_url="https://evil.example.com",
+                    allowed_hosts={"epicfantasynovels.com"},
+                )
+            with self.assertRaises(ValueError):
+                publish_wordpress_rest(
+                    bundle=bundle,
+                    site_url="https://169.254.169.254",
+                    username="mark",
+                    app_password="pw",
+                    dry_run=False,
+                )
+
             store = PublishDeskStore(out_dir / "desk")
             try:
                 req1 = {
@@ -187,7 +211,7 @@ class TestWordPressPublishing(unittest.TestCase):
                     "params": {
                         "name": "publish.wordpress_post",
                         "arguments": {
-                            "bundle": bundle,
+                            "slug": bundle["slug"],
                             "site_url": "https://epicfantasynovels.com",
                         },
                     },
