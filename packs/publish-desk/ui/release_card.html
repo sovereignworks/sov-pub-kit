@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Publish Desk Release Gate MCP App Widget</title>
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; padding: 12px; }
+  .card { border: 1px solid #334155; border-radius: 10px; padding: 12px; background: #1e293b; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .badge { font-size: 12px; padding: 3px 8px; border-radius: 999px; background: #16a34a; color: #fff; }
+  button { background: #eab308; color: #0f172a; border: 0; border-radius: 6px; padding: 6px 10px; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="row">
+    <strong id="title">Publish Desk Release Gate</strong>
+    <span id="status" class="badge">ui://publish-desk/release-card</span>
+  </div>
+  <p id="meta" style="font-size:13px;color:#cbd5e1;margin:8px 0;">Waiting for host MCP AppBridge handshake...</p>
+  <button id="undoBtn" type="button" disabled>Undo Last Stage Edit</button>
+</div>
+<script>
+  const state = { releaseId: null, changesetId: null, parentOrigin: null, initRpcId: 1, rpcId: 1, initialized: false };
+  const titleEl = document.getElementById("title");
+  const statusEl = document.getElementById("status");
+  const metaEl = document.getElementById("meta");
+  const undoBtn = document.getElementById("undoBtn");
+
+  function postToHost(payload, bootstrap = false) {
+    if (window.parent === window) return;
+    const target = state.parentOrigin || (bootstrap ? "*" : null);
+    if (target) window.parent.postMessage(payload, target);
+  }
+
+  function unwrap(raw) {
+    let cur = raw && typeof raw === "object" ? raw : {};
+    if (cur.structuredContent && typeof cur.structuredContent === "object") cur = cur.structuredContent;
+    if (cur.result && typeof cur.result === "object") cur = cur.result;
+    return cur;
+  }
+
+  function applyState(raw) {
+    const data = unwrap(raw);
+    const rel = data.release || data;
+    if (rel && rel.release_id) state.releaseId = String(rel.release_id);
+    state.changesetId = data.changeset_id ? String(data.changeset_id) : (rel && rel.changeset_id ? String(rel.changeset_id) : null);
+    undoBtn.disabled = !(state.releaseId && state.changesetId);
+    if (rel && rel.brief && rel.brief.title) titleEl.textContent = String(rel.brief.title);
+    const gate = data.validation || (rel && rel.last_validation);
+    if (gate) {
+      const ok = Boolean(gate.passed);
+      statusEl.textContent = ok ? "KDP Release PASS" : "KDP Release BLOCKED";
+      statusEl.style.background = ok ? "#16a34a" : "#dc2626";
+      metaEl.textContent = `${(gate.checks || []).length} cross-app checks • release ${state.releaseId || ""}`;
+    }
+  }
+
+  window.addEventListener("message", (ev) => {
+    if (ev.source !== window.parent || !ev.data || typeof ev.data !== "object") return;
+    if (state.parentOrigin && ev.origin !== state.parentOrigin) return;
+    if (!state.parentOrigin && ev.origin && ev.origin !== "null") state.parentOrigin = ev.origin;
+    const msg = ev.data;
+    if (msg.jsonrpc === "2.0" && msg.id === state.initRpcId && msg.result && !state.initialized) {
+      state.initialized = true;
+      postToHost({ jsonrpc: "2.0", method: "ui/notifications/initialized", params: {} });
+      return;
+    }
+    if (msg.jsonrpc === "2.0" && msg.method === "ui/notifications/tool-result" && msg.params) {
+      applyState(msg.params);
+      return;
+    }
+    if (msg.jsonrpc === "2.0" && msg.id && msg.id > state.initRpcId) {
+      if (msg.error || (msg.result && msg.result.isError)) {
+        metaEl.textContent = "Undo rejected: refresh release state before retrying.";
+        undoBtn.disabled = true;
+      } else if (msg.result) {
+        applyState(msg.result);
+      }
+    }
+  });
+
+  undoBtn.addEventListener("click", () => {
+    if (!state.releaseId || !state.changesetId) return;
+    postToHost({
+      jsonrpc: "2.0",
+      id: ++state.rpcId,
+      method: "tools/call",
+      params: {
+        name: "publish.undo",
+        arguments: { release_id: state.releaseId, expected_changeset_id: state.changesetId },
+      },
+    });
+  });
+
+  if (window.parent !== window) {
+    if (document.referrer) { try { state.parentOrigin = new URL(document.referrer).origin; } catch (_e) {} }
+    postToHost({
+      jsonrpc: "2.0",
+      id: state.initRpcId,
+      method: "ui/initialize",
+      params: { protocolVersion: "2025-11-21", appInfo: { name: "publish-release-card", version: "0.3.0" }, appCapabilities: {} },
+    }, true);
+  }
+</script>
+</body>
+</html>

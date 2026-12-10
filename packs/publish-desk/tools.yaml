@@ -1,0 +1,39 @@
+mcp_servers:
+  - name: publish-desk-mcp
+    command: ["python3", "-m", "sov_pub_kit.mcp_server"]
+    env_allowlist: ["SOV_PUBLISH_DATA_DIR"]
+
+tools:
+  - name: publish.compile_interior
+    description: Render KDP interior Typst/PDF from sov.book.brief@1 + chapters and return exact page_count for cover spine sizing.
+    data_class: manuscript
+  - name: publish.compile_epub
+    description: Build a spec-compliant EPUB 3 package with SHA-256 receipt from sov.book.brief@1 + chapters.
+    data_class: manuscript
+  - name: publish.stage_release
+    description: Stage a release combining sov.book.brief@1, EPUB 3, interior spec, and sov.cover.package@1 with atomic 1-click undo.
+    data_class: manuscript
+    _meta:
+      ui:
+        resourceUri: ui://publish-desk/release-card
+  - name: publish.validate_release
+    description: Run cross-artifact KDP release gate (EPUB preflight, cover SHA-256 & preflight, interior-to-spine page parity).
+    data_class: manuscript
+    _meta:
+      ui:
+        resourceUri: ui://publish-desk/release-card
+  - name: publish.assemble_release
+    description: Tier-2 confirmed final export of verified KDP Release Bundle ZIP + SHA-256 manifest.
+    data_class: manuscript
+  - name: publish.undo
+    description: Atomically undo the most recent reversible release staging mutation.
+    data_class: manuscript
+  - name: publish.redo
+    description: Atomically redo the most recently undone release staging mutation.
+    data_class: manuscript
+
+ui_resources:
+  - uri: ui://publish-desk/release-card
+    name: Publish Desk Release Gate Card
+    description: Cross-artifact KDP release readiness card with SHA-256 verification and 1-click Undo.
+    file: ui/release_card.html
