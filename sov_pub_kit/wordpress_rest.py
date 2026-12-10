@@ -541,16 +541,25 @@ def _allowed_hosts_from_env() -> set[str] | None:
     return {h.strip().lower() for h in raw.split(",") if h.strip()} or None
 
 
+def _enforce_release_slug(args: dict[str, Any]) -> str | None:
+    rel_id = str(args["release_id"]).strip() if args.get("release_id") else ""
+    slug_val = str(args["slug"]).strip() if args.get("slug") else ""
+    if rel_id and slug_val and slug_val != rel_id:
+        raise ValueError(f"slug {slug_val!r} must match release_id {rel_id!r}")
+    return slug_val or rel_id or None
+
+
 def build_article_tool_handlers(data_dir: Path) -> dict[str, Any]:
     """Return deterministic MCP handlers (credentials stay server-side in env, never LLM args)."""
     articles_root = (data_dir / "articles").resolve()
     ops_db = articles_root / "publish_ops.db"
 
     def _compile_article(args: dict[str, Any]) -> dict[str, Any]:
+        slug = _enforce_release_slug(args)
         return compile_article_bundle(
             articles_root,
             markdown=str(args["markdown"]),
-            slug=str(args["slug"]) if args.get("slug") else None,
+            slug=slug,
             excerpt=str(args["excerpt"]) if args.get("excerpt") else None,
             categories=_opt_str_list(args.get("categories"), "categories"),
             tags=_opt_str_list(args.get("tags"), "tags"),
@@ -561,7 +570,8 @@ def build_article_tool_handlers(data_dir: Path) -> dict[str, Any]:
         )
 
     def _wordpress_post(args: dict[str, Any]) -> dict[str, Any]:
-        bundle = load_verified_article_bundle(articles_root, str(args["slug"]))
+        slug = _enforce_release_slug(args) or str(args["slug"])
+        bundle = load_verified_article_bundle(articles_root, slug)
         with closing(PublishOpStore(ops_db)) as ops:
             return publish_wordpress_rest(
                 bundle=bundle,
