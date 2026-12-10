@@ -23,6 +23,7 @@ capabilities = [
   { id = "balance-accounting", note = "Royalty and balance accounting ledger" },
   { id = "preflight-gates", note = "Deterministic publishing preflight validators" },
   { id = "cli-and-signing", note = "CLI entrypoints and HMAC report signing" },
+  { id = "sov-app-v12", note = "SOV App v1.2 cross-app bridge (sov.book.brief@1 + sov.cover.package@1 -> verified release bundle & atomic undo)" },
 ]
 
 [file_statement_overrides]

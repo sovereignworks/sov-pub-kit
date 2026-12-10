@@ -1,7 +1,10 @@
 schema_version = 1
 app_id = "publishing"
 name = "SovereignWorks Publishing"
-version = "0.2.0"
+version = "0.3.0"
+kind = "sov-app"
+pack_dir = "packs/publish-desk"
+ui_resource = "ui://publish-desk/release-card"
 roles = ["owner", "family", "editor"]
 privacy_tier = "local_only"
 data_classes = ["manuscript", "codex", "editorial_notes"]
@@ -11,3 +14,7 @@ contracts = [
   "contracts/v1/radar_report.sample.json",
 ]
 health_endpoint = "/health"
+
+[contracts_v12]
+consumes = ["sov.book.brief@1", "sov.cover.package@1"]
+produces = ["sov.release.bundle@1"]

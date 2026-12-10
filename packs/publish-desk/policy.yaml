@@ -1,0 +1,16 @@
+default_action: deny
+rules:
+  - tool: publish.compile_interior
+    action: allow
+  - tool: publish.compile_epub
+    action: allow
+  - tool: publish.stage_release
+    action: reversible_write
+  - tool: publish.validate_release
+    action: allow
+  - tool: publish.assemble_release
+    action: confirm
+  - tool: publish.undo
+    action: allow
+  - tool: publish.redo
+    action: allow
