@@ -1,0 +1,13 @@
+schema_version = 1
+
+[app]
+id = "publishing"
+name = "SovereignWorks Publishing"
+version = "0.3.0"
+kind = "sov-app"
+pack_dir = "packs/publish-desk"
+ui_resource = "ui://publish-desk/release-card"
+
+[contracts]
+consumes = ["sov.book.brief@1", "sov.cover.package@1"]
+produces = ["sov.release.bundle@1"]
