@@ -20,7 +20,11 @@ from sov_pub_kit.wordpress import (
     parse_codex_markdown,
     slugify,
 )
-from sov_pub_kit.wordpress_rest import load_verified_article_bundle, publish_wordpress_rest
+from sov_pub_kit.wordpress_ops import PublishOpStore
+from sov_pub_kit.wordpress_rest import (
+    load_verified_article_bundle,
+    publish_wordpress_rest,
+)
 
 SAMPLE_CODEX_MD = """---
 title: "Why Local-First AI Needs Deterministic Guardrails"
@@ -158,15 +162,20 @@ class TestWordPressPublishing(unittest.TestCase):
             t = threading.Thread(target=srv.serve_forever, daemon=True)
             t.start()
             try:
-                live = publish_wordpress_rest(
-                    bundle=bundle,
-                    site_url=f"http://127.0.0.1:{srv.server_address[1]}",
-                    username="mark",
-                    app_password="app-secret-password",
-                    status="draft",
-                    dry_run=False,
-                    allow_http_loopback=True,
-                )
+                live_ops = PublishOpStore(out_dir / "live_ops.db")
+                try:
+                    live = publish_wordpress_rest(
+                        bundle=bundle,
+                        site_url=f"http://127.0.0.1:{srv.server_address[1]}",
+                        username="mark",
+                        app_password="app-secret-password",
+                        status="draft",
+                        dry_run=False,
+                        allow_http_loopback=True,
+                        ops_store=live_ops,
+                    )
+                finally:
+                    live_ops.close()
                 self.assertTrue(live["ok"])
                 self.assertFalse(live["dry_run"])
                 self.assertEqual(live["post_id"], 777)
@@ -176,6 +185,16 @@ class TestWordPressPublishing(unittest.TestCase):
                 )
                 self.assertEqual(received[0]["path"], "/wp-json/wp/v2/posts")
                 self.assertEqual(received[0]["auth"], expected_auth)
+                # Live publish without ops_store fails closed
+                with self.assertRaises(ValueError):
+                    publish_wordpress_rest(
+                        bundle=bundle,
+                        site_url=f"http://127.0.0.1:{srv.server_address[1]}",
+                        username="mark",
+                        app_password="pw",
+                        dry_run=False,
+                        allow_http_loopback=True,
+                    )
             finally:
                 srv.shutdown()
                 srv.server_close()

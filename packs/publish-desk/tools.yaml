@@ -117,7 +117,7 @@ tools:
   - name: "publish.wordpress_post"
     server: "publish_desk"
     data_class: "release_export"
-    description: "Tier-2 confirmed WordPress REST v2 draft/publish adapter for a verified compiled article slug (server-side env credentials, defaults to zero-network dry_run)."
+    description: "Tier-2 confirmed WordPress REST v2 draft/publish adapter for a verified compiled article slug (pre-call publish_operation_id reconciliation, server-side env credentials, defaults to zero-network dry_run)."
     input_schema:
       type: object
       required: ["slug", "site_url"]
@@ -126,3 +126,14 @@ tools:
         site_url: { type: string }
         status: { type: string }
         dry_run: { type: boolean }
+        operation_id: { type: string }
+
+  - name: "publish.reconcile_wordpress_op"
+    server: "publish_desk"
+    data_class: "release_export"
+    description: "Read-only reconciliation for a persisted WordPress publish_operation_id after an ambiguous timeout or worker restart (zero POST, never re-issues a Tier-2 ticket)."
+    input_schema:
+      type: object
+      required: ["operation_id"]
+      properties:
+        operation_id: { type: string }
