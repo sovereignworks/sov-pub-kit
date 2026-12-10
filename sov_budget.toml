@@ -25,6 +25,7 @@ capabilities = [
   { id = "cli-and-signing", note = "CLI entrypoints and HMAC report signing" },
   { id = "sov-app-v12", note = "SOV App v1.2 cross-app bridge (sov.book.brief@1 + sov.cover.package@1 -> verified release bundle & atomic undo)" },
   { id = "wordpress-articles", note = "sov.article.bundle@1 WordPress Gutenberg/WXR/REST article publishing workflow" },
+  { id = "wordpress-reconciliation", note = "Pre-call publish_operation_id SQLite ledger, ambiguous-publish reconciliation, and honest remote-reversal status" },
 ]
 
 [file_statement_overrides]

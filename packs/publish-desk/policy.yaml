@@ -14,3 +14,4 @@ rules:
   publish.assemble_release: confirm
   publish.compile_article: allow
   publish.wordpress_post: confirm
+  publish.reconcile_wordpress_op: allow
