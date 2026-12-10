@@ -22,7 +22,7 @@
   <button id="undoBtn" type="button" disabled>Undo Last Stage Edit</button>
 </div>
 <script>
-  const state = { releaseId: null, parentOrigin: null, initRpcId: 1, rpcId: 1, initialized: false };
+  const state = { releaseId: null, changesetId: null, parentOrigin: null, initRpcId: 1, rpcId: 1, initialized: false };
   const titleEl = document.getElementById("title");
   const statusEl = document.getElementById("status");
   const metaEl = document.getElementById("meta");
@@ -34,12 +34,21 @@
     if (target) window.parent.postMessage(payload, target);
   }
 
+  function unwrap(raw) {
+    let cur = raw && typeof raw === "object" ? raw : {};
+    if (cur.structuredContent && typeof cur.structuredContent === "object") cur = cur.structuredContent;
+    if (cur.result && typeof cur.result === "object") cur = cur.result;
+    return cur;
+  }
+
   function applyState(raw) {
-    const data = raw && raw.result && typeof raw.result === "object" ? raw.result : raw || {};
+    const data = unwrap(raw);
     const rel = data.release || data;
-    if (rel.release_id) { state.releaseId = String(rel.release_id); undoBtn.disabled = false; }
-    if (rel.brief && rel.brief.title) titleEl.textContent = String(rel.brief.title);
-    const gate = data.validation || rel.last_validation;
+    if (rel && rel.release_id) state.releaseId = String(rel.release_id);
+    state.changesetId = data.changeset_id ? String(data.changeset_id) : (rel && rel.changeset_id ? String(rel.changeset_id) : null);
+    undoBtn.disabled = !(state.releaseId && state.changesetId);
+    if (rel && rel.brief && rel.brief.title) titleEl.textContent = String(rel.brief.title);
+    const gate = data.validation || (rel && rel.last_validation);
     if (gate) {
       const ok = Boolean(gate.passed);
       statusEl.textContent = ok ? "KDP Release PASS" : "KDP Release BLOCKED";
@@ -59,17 +68,29 @@
       return;
     }
     if (msg.jsonrpc === "2.0" && msg.method === "ui/notifications/tool-result" && msg.params) {
-      applyState(msg.params.structuredContent || msg.params);
+      applyState(msg.params);
+      return;
+    }
+    if (msg.jsonrpc === "2.0" && msg.id && msg.id > state.initRpcId) {
+      if (msg.error || (msg.result && msg.result.isError)) {
+        metaEl.textContent = "Undo rejected: refresh release state before retrying.";
+        undoBtn.disabled = true;
+      } else if (msg.result) {
+        applyState(msg.result);
+      }
     }
   });
 
   undoBtn.addEventListener("click", () => {
-    if (!state.releaseId) return;
+    if (!state.releaseId || !state.changesetId) return;
     postToHost({
       jsonrpc: "2.0",
       id: ++state.rpcId,
       method: "tools/call",
-      params: { name: "publish.undo", arguments: { release_id: state.releaseId } },
+      params: {
+        name: "publish.undo",
+        arguments: { release_id: state.releaseId, expected_changeset_id: state.changesetId },
+      },
     });
   });
 

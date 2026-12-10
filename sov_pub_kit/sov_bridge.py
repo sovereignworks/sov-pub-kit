@@ -1,53 +1,37 @@
-"""SOV App v1.2 cross-app bridge for SovereignWorks Publishing (pure Python stdlib).
-
-Consumes sov.book.brief@1 + sov.cover.package@1, compiles EPUB3 + print interior Typst layout,
-enforces cross-artifact KDP spine/page-count parity & SHA-256 verification, and provides atomic
-SQLite undo/redo for release staging.
-"""
+"""SOV App v1.2 SQLite release store & MCP handlers for SovereignWorks Publishing (pure stdlib)."""
 
 from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import re
 import sqlite3
 import threading
 import uuid
 import zipfile
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sov_pub_kit.channels import BookSpec, validate_isbn13
-from sov_pub_kit.print_pdf import render_typst_source
-from sov_pub_kit.publishing import Chapter, build_epub3, run_preflight
+from sov_pub_kit.publishing import build_epub3, run_preflight
+from sov_pub_kit.sov_validate import (
+    compile_interior_spec,
+    parse_chapters,
+    validate_book_brief,
+    validate_release_artifacts,
+)
 
-_KDP_THICKNESS = {
-    "white": 0.002252,
-    "cream": 0.0025,
-    "color_standard": 0.002252,
-    "color_premium": 0.002347,
-}
-_INGRAM_THICKNESS = {
-    "white": 0.002252,
-    "cream": 0.002304,
-    "color_standard": 0.002252,
-    "color_premium": 0.002347,
-}
-_TRIM_DIMS = {
-    "5x8": (5.0, 8.0),
-    "5.25x8": (5.25, 8.0),
-    "5.5x8.5": (5.5, 8.5),
-    "6x9": (6.0, 9.0),
-    "6.14x9.21": (6.14, 9.21),
-    "7x10": (7.0, 10.0),
-    "8.25x11": (8.25, 11.0),
-    "8.5x11": (8.5, 11.0),
-}
+__all__ = [
+    "PublishDeskStore",
+    "build_publish_tool_handlers",
+    "compile_interior_spec",
+    "validate_book_brief",
+    "validate_release_artifacts",
+]
 
+_SAFE_RID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,48}$")
 _DDL = """
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS publish_releases (
@@ -69,8 +53,8 @@ CREATE TABLE IF NOT EXISTS publish_changesets (
 """
 
 
-_SAFE_RID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,48}$")
-_MAX_COVER_FILE_BYTES = 100 * 1024 * 1024
+def _now_iso() -> str:
+    return datetime.now(UTC).isoformat()
 
 
 def _validate_release_id(release_id: str) -> str:
@@ -79,169 +63,15 @@ def _validate_release_id(release_id: str) -> str:
     return release_id
 
 
-def _now_iso() -> str:
-    return datetime.now(UTC).isoformat()
-
-
-def _parse_chapters(raw_chapters: list[dict[str, Any]]) -> list[Chapter]:
-    if not raw_chapters:
-        raise ValueError("chapters must contain at least one chapter")
-    out: list[Chapter] = []
-    for idx, item in enumerate(raw_chapters, start=1):
-        cid = str(item.get("chapter_id") or f"ch_{idx:03d}")
-        title = str(item.get("title") or f"Chapter {idx}").strip()
-        md = str(item.get("markdown") or item.get("text") or "").strip()
-        out.append(Chapter(chapter_id=cid, title=title, markdown=md))
-    return out
-
-
-def validate_book_brief(brief: dict[str, Any]) -> dict[str, Any]:
-    for key in ("title", "author", "genre"):
-        if not str(brief.get(key) or "").strip():
-            raise ValueError(f"sov.book.brief@1 missing required field: {key}")
-    trim = str(brief.get("trim_size") or "6x9")
-    if trim not in _TRIM_DIMS:
-        raise ValueError(f"Unsupported trim_size: {trim!r}")
-    paper = str(brief.get("paper_type") or "cream")
-    if paper not in _KDP_THICKNESS:
-        raise ValueError(f"Unsupported paper_type: {paper!r}")
-    isbn = str(brief.get("isbn") or "").strip()
-    if isbn:
-        validate_isbn13(isbn)
-    clean = dict(brief)
-    clean["trim_size"] = trim
-    clean["paper_type"] = paper
-    clean["language"] = str(brief.get("language") or "en")
-    return clean
-
-
-def _expected_spine(kind: str, page_count: int, paper_type: str) -> float:
-    table = _INGRAM_THICKNESS if kind.startswith("ingram_") else _KDP_THICKNESS
-    is_hc = kind in ("kdp_hardcover", "ingram_hardcover")
-    return round(page_count * table[paper_type] + (0.24 if is_hc else 0.0), 4)
-
-
-def _check_cover_files(cover_package: dict[str, Any]) -> tuple[bool, str]:
-    formats = cover_package.get("formats") or []
-    if not formats:
-        return False, "Cover package contains no rendered formats"
-    for fmt in formats:
-        raw_p = str(fmt.get("path") or "")
-        if "\x00" in raw_p or not raw_p:
-            return False, "Cover artifact has invalid path"
-        p = Path(raw_p).resolve()
-        if not p.is_file() or p.stat().st_size > _MAX_COVER_FILE_BYTES:
-            return False, f"Cover artifact missing or exceeds size limit: {p.name}"
-        digest = hashlib.sha256(p.read_bytes()).hexdigest()
-        if digest != str(fmt.get("sha256") or ""):
-            return False, f"Cover artifact SHA-256 mismatch: {p.name}"
-    return True, f"Verified {len(formats)} cover artifacts on disk (SHA-256 match)"
-
-
-def _check_spine_parity(brief: dict[str, Any], cover_package: dict[str, Any]) -> tuple[bool, str]:
-    pages = int(brief.get("page_count") or 0)
-    paper = str(brief.get("paper_type") or "cream")
-    print_fmts = [f for f in (cover_package.get("formats") or []) if f.get("kind") != "kdp_ebook"]
-    if not print_fmts:
-        return True, "eBook-only package (no print spine check needed)"
-    for fmt in print_fmts:
-        expected = _expected_spine(str(fmt["kind"]), pages, paper)
-        actual = float(fmt.get("spine_in") or 0.0)
-        if abs(actual - expected) > 0.005:
-            return (
-                False,
-                f"Spine mismatch on {fmt['format_id']}: cover={actual:.4f}in vs {pages}pp={expected:.4f}in",
-            )
-    return True, f"Interior {pages} pp ({paper}) matches all {len(print_fmts)} print cover spines"
-
-
-def compile_interior_spec(
-    brief: dict[str, Any], raw_chapters: list[dict[str, Any]], out_dir: Path
-) -> dict[str, Any]:
-    """Render deterministic KDP interior Typst source & exact page_count for Cover Studio spine sizing."""
-    clean = validate_book_brief(brief)
-    chapters = _parse_chapters(raw_chapters)
-    trim_w, trim_h = _TRIM_DIMS[clean["trim_size"]]
-    spec = BookSpec(
-        title=str(clean["title"]),
-        author=str(clean["author"]),
-        language=str(clean["language"]),
-        isbn13=str(clean.get("isbn") or "") or None,
-        trim_inches=(trim_w, trim_h),
-    )
-    typst_src = render_typst_source(spec, chapters)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    typ_path = (out_dir / "interior.typ").resolve()
-    tmp_typ = typ_path.with_name(f".interior.{uuid.uuid4().hex[:8]}.tmp")
-    try:
-        tmp_typ.write_text(typst_src, encoding="utf-8")
-        os.replace(tmp_typ, typ_path)
-    finally:
-        tmp_typ.unlink(missing_ok=True)
-    total_words = sum(len(ch.markdown.split()) for ch in chapters)
-    # KDP standard print interior: front matter (6 pp) + ~265 words/page on 6x9 (scaled by trim area) + chapter breaks.
-    words_per_page = max(160, int(265 * (trim_w * trim_h) / 54.0))
-    body_pages = sum(
-        max(2, math.ceil(len(ch.markdown.split()) / words_per_page)) for ch in chapters
-    )
-    raw_pages = 6 + body_pages
-    exact_pages = max(24, min(828, raw_pages + (raw_pages % 2)))
-    updated_brief = {**clean, "page_count": exact_pages}
-    return {
-        "interior_typ_path": str(typ_path),
-        "interior_sha256": hashlib.sha256(typ_path.read_bytes()).hexdigest(),
-        "total_words": total_words,
-        "exact_page_count": exact_pages,
-        "updated_brief": updated_brief,
-    }
-
-
-def validate_release_artifacts(
-    brief: dict[str, Any],
-    chapters: list[Chapter],
-    epub_path: Path,
-    cover_package: dict[str, Any],
-) -> dict[str, Any]:
-    """Cross-artifact KDP release gate verifying EPUB3, Cover Studio preflight/SHA-256, and spine parity."""
-    clean = validate_book_brief(brief)
-    checks: list[dict[str, Any]] = []
-    ep_rep = run_preflight(epub_path, chapters)
-    checks.append(
-        {
-            "name": "epub3_preflight",
-            "ok": bool(ep_rep.get("ok")),
-            "detail": (
-                f"EPUB3 verified ({str(ep_rep.get('sha256', ''))[:16]})"
-                if ep_rep.get("ok")
-                else "; ".join(ep_rep.get("blockers") or ["epub failed"])
-            ),
-        }
-    )
-    cov_ok = bool((cover_package.get("preflight") or {}).get("passed"))
-    checks.append(
-        {
-            "name": "cover_preflight",
-            "ok": cov_ok,
-            "detail": "sov.cover.package@1 preflight PASS" if cov_ok else "Cover preflight failed",
-        }
-    )
-    files_ok, files_msg = _check_cover_files(cover_package)
-    checks.append({"name": "cover_sha256_integrity", "ok": files_ok, "detail": files_msg})
-    sp_ok, sp_msg = _check_spine_parity(clean, cover_package)
-    checks.append({"name": "interior_cover_spine_parity", "ok": sp_ok, "detail": sp_msg})
-    return {
-        "passed": all(c["ok"] for c in checks),
-        "checks": checks,
-        "epub_sha256": ep_rep["sha256"],
-    }
-
-
 class PublishDeskStore:
-    """Thread-safe pure-stdlib SQLite release store with atomic per-turn undo/redo."""
+    """Thread-safe pure-stdlib SQLite release store with immutable per-changeset artifact snapshots."""
 
-    def __init__(self, data_dir: str | Path) -> None:
+    def __init__(
+        self, data_dir: str | Path, *, allowed_cover_roots: Sequence[str | Path] = ()
+    ) -> None:
         self.data_dir = Path(data_dir).resolve()
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.allowed_cover_roots = tuple(Path(r).resolve() for r in allowed_cover_roots)
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(
             str(self.data_dir / "publish_desk.sqlite"),
@@ -285,40 +115,63 @@ class PublishDeskStore:
         actor: str = "agent",
     ) -> dict[str, Any]:
         clean = validate_book_brief(brief)
-        parsed = _parse_chapters(chapters)
+        parsed = parse_chapters(chapters)
         rid = _validate_release_id(release_id) if release_id else f"rel_{uuid.uuid4().hex[:10]}"
-        work_dir = self.data_dir / "releases" / rid
-        work_dir.mkdir(parents=True, exist_ok=True)
-        epub_path = (work_dir / "book.epub").resolve()
+        cs_id = f"cs_{uuid.uuid4().hex[:16]}"
+        snap_dir = self.data_dir / "releases" / rid / cs_id
+        snap_dir.mkdir(parents=True, exist_ok=True)
+        epub_path = (snap_dir / "book.epub").resolve()
         build_epub3(
             str(clean["title"]), str(clean["author"]), str(clean["language"]), parsed, epub_path
         )
-        interior = compile_interior_spec(clean, chapters, work_dir)
-        validation = validate_release_artifacts(clean, parsed, epub_path, cover_package)
+        interior = compile_interior_spec(clean, chapters, snap_dir)
+        computed_pages = int(interior["exact_page_count"])
+        authoritative_brief = dict(interior["updated_brief"])
+        validation, _ = validate_release_artifacts(
+            authoritative_brief,
+            parsed,
+            epub_path,
+            cover_package,
+            computed_page_count=computed_pages,
+            allowed_cover_roots=self.allowed_cover_roots,
+        )
         new_state = {
             "release_id": rid,
-            "brief": clean,
+            "changeset_id": cs_id,
+            "brief": authoritative_brief,
             "chapters": chapters,
             "epub_path": str(epub_path),
+            "epub_sha256": validation["epub_sha256"],
             "interior": interior,
             "cover_package": cover_package,
             "last_validation": validation,
         }
+        self._commit_stage(rid, cs_id, actor, authoritative_brief["title"], validation, new_state)
+        return {"release": new_state, "validation": validation, "changeset_id": cs_id}
+
+    def _commit_stage(
+        self,
+        rid: str,
+        cs_id: str,
+        actor: str,
+        title: str,
+        validation: dict[str, Any],
+        new_state: dict[str, Any],
+    ) -> None:
         with self._lock:
-            old_row = self._conn.execute(
-                "SELECT state_json FROM publish_releases WHERE release_id=?", (rid,)
-            ).fetchone()
-            old_json = str(old_row["state_json"]) if old_row is not None else None
-            cs_id = f"cs_{uuid.uuid4().hex[:16]}"
             now = _now_iso()
             self._conn.execute("BEGIN IMMEDIATE")
             try:
+                old_row = self._conn.execute(
+                    "SELECT state_json FROM publish_releases WHERE release_id=?", (rid,)
+                ).fetchone()
+                old_json = str(old_row["state_json"]) if old_row is not None else None
                 self._conn.execute(
                     "DELETE FROM publish_changesets WHERE scope=? AND status='undone'",
                     (f"release:{rid}",),
                 )
                 self._conn.execute(
-                    "INSERT OR REPLACE INTO publish_releases (release_id, state_json, updated_at) VALUES (?, ?, ?)",
+                    "INSERT OR REPLACE INTO publish_releases VALUES (?, ?, ?)",
                     (rid, json.dumps(new_state), now),
                 )
                 self._conn.execute(
@@ -328,7 +181,7 @@ class PublishDeskStore:
                         f"release:{rid}",
                         actor,
                         "publish.stage_release",
-                        f"Stage release '{clean['title']}' ({'PASS' if validation['passed'] else 'BLOCKED'})",
+                        f"Stage '{title}' ({'PASS' if validation['passed'] else 'BLOCKED'})",
                         old_json,
                         json.dumps(new_state),
                         now,
@@ -338,23 +191,24 @@ class PublishDeskStore:
             except Exception:
                 self._conn.execute("ROLLBACK")
                 raise
-        return {"release": new_state, "validation": validation, "changeset_id": cs_id}
 
     def undo(self, release_id: str, *, expected_changeset_id: str | None = None) -> dict[str, Any]:
         rid = _validate_release_id(release_id)
         with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM publish_changesets WHERE scope=? AND status='applied' ORDER BY rowid DESC LIMIT 1",
-                (f"release:{rid}",),
-            ).fetchone()
-            if expected_changeset_id and (
-                row is None or str(row["changeset_id"]) != expected_changeset_id
-            ):
-                raise ValueError(f"Head changeset mismatch for release {rid}")
-            if row is None:
-                return {"undone": None, "release": None}
             self._conn.execute("BEGIN IMMEDIATE")
             try:
+                row = self._conn.execute(
+                    "SELECT * FROM publish_changesets WHERE scope=? AND status='applied' ORDER BY rowid DESC LIMIT 1",
+                    (f"release:{rid}",),
+                ).fetchone()
+                if expected_changeset_id and (
+                    row is None or str(row["changeset_id"]) != expected_changeset_id
+                ):
+                    self._conn.execute("ROLLBACK")
+                    raise ValueError(f"Head changeset mismatch for release {rid}")
+                if row is None:
+                    self._conn.execute("COMMIT")
+                    return {"undone": None, "release": None}
                 if row["old_json"] is None:
                     self._conn.execute("DELETE FROM publish_releases WHERE release_id=?", (rid,))
                 else:
@@ -367,6 +221,8 @@ class PublishDeskStore:
                     (str(row["changeset_id"]),),
                 )
                 self._conn.execute("COMMIT")
+            except ValueError:
+                raise
             except Exception:
                 self._conn.execute("ROLLBACK")
                 raise
@@ -376,18 +232,20 @@ class PublishDeskStore:
     def redo(self, release_id: str, *, expected_changeset_id: str | None = None) -> dict[str, Any]:
         rid = _validate_release_id(release_id)
         with self._lock:
-            row = self._conn.execute(
-                "SELECT * FROM publish_changesets WHERE scope=? AND status='undone' ORDER BY rowid ASC LIMIT 1",
-                (f"release:{rid}",),
-            ).fetchone()
-            if expected_changeset_id and (
-                row is None or str(row["changeset_id"]) != expected_changeset_id
-            ):
-                raise ValueError(f"Redo changeset mismatch for release {rid}")
-            if row is None:
-                return {"redone": None, "release": None}
             self._conn.execute("BEGIN IMMEDIATE")
             try:
+                row = self._conn.execute(
+                    "SELECT * FROM publish_changesets WHERE scope=? AND status='undone' ORDER BY rowid ASC LIMIT 1",
+                    (f"release:{rid}",),
+                ).fetchone()
+                if expected_changeset_id and (
+                    row is None or str(row["changeset_id"]) != expected_changeset_id
+                ):
+                    self._conn.execute("ROLLBACK")
+                    raise ValueError(f"Redo changeset mismatch for release {rid}")
+                if row is None:
+                    self._conn.execute("COMMIT")
+                    return {"redone": None, "release": None}
                 self._conn.execute(
                     "INSERT OR REPLACE INTO publish_releases VALUES (?, ?, ?)",
                     (rid, str(row["new_json"]), _now_iso()),
@@ -397,6 +255,8 @@ class PublishDeskStore:
                     (str(row["changeset_id"]),),
                 )
                 self._conn.execute("COMMIT")
+            except ValueError:
+                raise
             except Exception:
                 self._conn.execute("ROLLBACK")
                 raise
@@ -406,46 +266,67 @@ class PublishDeskStore:
                 "release": json.loads(str(row["new_json"])),
             }
 
-    def assemble_release(self, release_id: str) -> dict[str, Any]:
-        """Fail-closed final KDP Release Bundle ZIP assembly (Tier-2 confirm-gated in policy.yaml)."""
-        rel = self.get_release(release_id)
-        parsed = _parse_chapters(rel["chapters"])
-        validation = validate_release_artifacts(
-            rel["brief"], parsed, Path(rel["epub_path"]), rel["cover_package"]
-        )
-        if not validation["passed"]:
-            failed = [c["name"] for c in validation["checks"] if not c["ok"]]
-            raise ValueError(f"Release blocked by KDP preflight gate: {', '.join(failed)}")
-        out_zip = (
-            self.data_dir / "releases" / release_id / f"{release_id}_kdp_bundle.zip"
-        ).resolve()
+    def assemble_release(
+        self, release_id: str, *, expected_changeset_id: str | None = None
+    ) -> dict[str, Any]:
+        """Fail-closed TOCTOU-free KDP Release Bundle ZIP assembly serialized under store lock."""
+        rid = _validate_release_id(release_id)
+        with self._lock:
+            rel = self.get_release(rid)
+            if expected_changeset_id and rel.get("changeset_id") != expected_changeset_id:
+                raise ValueError(f"Release {rid} changeset changed before assembly")
+            parsed = parse_chapters(rel["chapters"])
+            epub_path, typ_path = Path(rel["epub_path"]), Path(rel["interior"]["interior_typ_path"])
+            epub_bytes, typ_bytes = epub_path.read_bytes(), typ_path.read_bytes()
+            if hashlib.sha256(epub_bytes).hexdigest() != rel.get("epub_sha256"):
+                raise ValueError("Staged EPUB SHA-256 mismatch")
+            if hashlib.sha256(typ_bytes).hexdigest() != rel["interior"].get("interior_sha256"):
+                raise ValueError("Staged interior SHA-256 mismatch")
+            computed_pages = int(rel["interior"]["exact_page_count"])
+            validation, cover_blobs = validate_release_artifacts(
+                rel["brief"],
+                parsed,
+                epub_path,
+                rel["cover_package"],
+                computed_page_count=computed_pages,
+                allowed_cover_roots=self.allowed_cover_roots,
+            )
+            if not validation["passed"]:
+                failed = [c["name"] for c in validation["checks"] if not c["ok"]]
+                raise ValueError(f"Release blocked by KDP preflight gate: {', '.join(failed)}")
+            return self._write_bundle_zip(
+                rid, rel, computed_pages, epub_bytes, typ_bytes, validation, cover_blobs
+            )
+
+    def _write_bundle_zip(
+        self,
+        rid: str,
+        rel: dict[str, Any],
+        computed_pages: int,
+        epub_bytes: bytes,
+        typ_bytes: bytes,
+        validation: dict[str, Any],
+        cover_blobs: list[tuple[str, bytes, str]],
+    ) -> dict[str, Any]:
+        out_zip = (self.data_dir / "releases" / rid / f"{rid}_kdp_bundle.zip").resolve()
         tmp_zip = out_zip.with_name(f".{out_zip.name}.{uuid.uuid4().hex[:8]}.tmp")
         files_manifest: list[dict[str, Any]] = []
         try:
             with zipfile.ZipFile(tmp_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                for arcname, fpath in [
-                    ("interior/book.epub", Path(rel["epub_path"])),
-                    ("interior/interior.typ", Path(rel["interior"]["interior_typ_path"])),
-                    *[
-                        (f"cover/{Path(str(fmt['path'])).name}", Path(str(fmt["path"])))
-                        for fmt in rel["cover_package"]["formats"]
-                    ],
+                for arcname, raw, digest in [
+                    ("interior/book.epub", epub_bytes, hashlib.sha256(epub_bytes).hexdigest()),
+                    ("interior/interior.typ", typ_bytes, hashlib.sha256(typ_bytes).hexdigest()),
+                    *cover_blobs,
                 ]:
-                    raw = fpath.read_bytes()
                     zf.writestr(arcname, raw)
-                    files_manifest.append(
-                        {
-                            "name": arcname,
-                            "bytes": len(raw),
-                            "sha256": hashlib.sha256(raw).hexdigest(),
-                        }
-                    )
+                    files_manifest.append({"name": arcname, "bytes": len(raw), "sha256": digest})
                 manifest = {
                     "schema": "sov.release.bundle@1",
-                    "release_id": release_id,
+                    "release_id": rid,
+                    "changeset_id": rel.get("changeset_id"),
                     "title": rel["brief"]["title"],
                     "author": rel["brief"]["author"],
-                    "page_count": rel["brief"]["page_count"],
+                    "page_count": computed_pages,
                     "trim_size": rel["brief"]["trim_size"],
                     "validation": validation,
                     "files": files_manifest,
@@ -456,7 +337,8 @@ class PublishDeskStore:
             tmp_zip.unlink(missing_ok=True)
         return {
             "schema": "sov.release.bundle@1",
-            "release_id": release_id,
+            "release_id": rid,
+            "changeset_id": rel.get("changeset_id"),
             "bundle_path": str(out_zip),
             "bundle_sha256": hashlib.sha256(out_zip.read_bytes()).hexdigest(),
             "file_count": len(files_manifest) + 1,
@@ -475,14 +357,13 @@ def build_publish_tool_handlers(
 
     def _compile_epub(args: dict[str, Any]) -> dict[str, Any]:
         clean = validate_book_brief(dict(args["brief"]))
-        parsed = _parse_chapters(list(args["chapters"]))
+        parsed = parse_chapters(list(args["chapters"]))
         out_epub = (store.data_dir / "epub_staging" / f"{uuid.uuid4().hex[:8]}.epub").resolve()
         out_epub.parent.mkdir(parents=True, exist_ok=True)
         build_epub3(
             str(clean["title"]), str(clean["author"]), str(clean["language"]), parsed, out_epub
         )
-        rep = run_preflight(out_epub, parsed)
-        return {"epub_path": str(out_epub), "preflight": rep}
+        return {"epub_path": str(out_epub), "preflight": run_preflight(out_epub, parsed)}
 
     def _stage(args: dict[str, Any]) -> dict[str, Any]:
         return store.stage_release(
@@ -495,20 +376,31 @@ def build_publish_tool_handlers(
 
     def _validate(args: dict[str, Any]) -> dict[str, Any]:
         rel = store.get_release(str(args["release_id"]))
-        val = validate_release_artifacts(
+        val, _ = validate_release_artifacts(
             rel["brief"],
-            _parse_chapters(rel["chapters"]),
+            parse_chapters(rel["chapters"]),
             Path(rel["epub_path"]),
             rel["cover_package"],
+            computed_page_count=int(rel["interior"]["exact_page_count"]),
+            allowed_cover_roots=store.allowed_cover_roots,
         )
-        return {"release_id": rel["release_id"], "validation": val}
+        return {
+            "release_id": rel["release_id"],
+            "changeset_id": rel.get("changeset_id"),
+            "validation": val,
+        }
 
     return {
         "publish.compile_interior": _compile_interior,
         "publish.compile_epub": _compile_epub,
         "publish.stage_release": _stage,
         "publish.validate_release": _validate,
-        "publish.assemble_release": lambda a: store.assemble_release(str(a["release_id"])),
+        "publish.assemble_release": lambda a: store.assemble_release(
+            str(a["release_id"]),
+            expected_changeset_id=str(a["expected_changeset_id"])
+            if a.get("expected_changeset_id")
+            else None,
+        ),
         "publish.undo": lambda a: store.undo(
             str(a["release_id"]),
             expected_changeset_id=str(a["expected_changeset_id"])

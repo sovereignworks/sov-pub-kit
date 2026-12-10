@@ -18,8 +18,8 @@ from sov_pub_kit.sov_bridge import (
 )
 
 
-def _sample_chapters() -> list[dict[str, str]]:
-    body = "The brass harbor clock struck thirteen across foggy Port Aldridge. " * 45
+def _sample_chapters(tag: str = "v1") -> list[dict[str, str]]:
+    body = f"The brass harbor clock ({tag}) struck thirteen across foggy Port Aldridge. " * 45
     return [
         {
             "chapter_id": "ch_001",
@@ -34,12 +34,15 @@ def _sample_chapters() -> list[dict[str, str]]:
     ]
 
 
-def _make_cover_pkg(cover_dir: Path, page_count: int, *, passed: bool = True) -> dict:
+def _make_cover_pkg(
+    cover_dir: Path, page_count: int, *, passed: bool = True, spine_override: object = None
+) -> dict:
     cover_dir.mkdir(parents=True, exist_ok=True)
     eb = cover_dir / "kdp_ebook.jpg"
     pb = cover_dir / "kdp_paperback_6x9.pdf"
     eb.write_bytes(b"fake-ebook-jpeg-bytes")
     pb.write_bytes(b"%PDF-1.4\n%%EOF\n")
+    spine_val = round(page_count * 0.0025, 4) if spine_override is None else spine_override
     return {
         "project_id": "cov_test123",
         "book_title": "Clockwork Harbor",
@@ -57,14 +60,14 @@ def _make_cover_pkg(cover_dir: Path, page_count: int, *, passed: bool = True) ->
                 "kind": "kdp_paperback",
                 "path": str(pb),
                 "sha256": hashlib.sha256(pb.read_bytes()).hexdigest(),
-                "spine_in": round(page_count * 0.0025, 4),
+                "spine_in": spine_val,
             },
         ],
     }
 
 
 class TestSovBridge(unittest.TestCase):
-    def test_interior_spine_parity_atomic_undo_and_release_bundle(self) -> None:
+    def test_spine_parity_nan_confinement_snapshot_undo_and_mcp_stdio(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             brief = {
@@ -75,69 +78,119 @@ class TestSovBridge(unittest.TestCase):
                 "trim_size": "6x9",
                 "paper_type": "cream",
             }
-            chapters = _sample_chapters()
-            interior = compile_interior_spec(brief, chapters, root / "int")
+            chapters_v1 = _sample_chapters("v1")
+            interior = compile_interior_spec(brief, chapters_v1, root / "int")
             exact_pages = interior["exact_page_count"]
             self.assertGreaterEqual(exact_pages, 24)
-            updated_brief = interior["updated_brief"]
 
-            store = PublishDeskStore(root / "pub")
+            cov_root = root / "allowed_covers"
+            store = PublishDeskStore(root / "pub", allowed_cover_roots=[cov_root])
             try:
                 handlers = build_publish_tool_handlers(store)
-                # Mismatched spine width (wrong page count) MUST block release assembly!
-                bad_pkg = _make_cover_pkg(root / "cov_bad", exact_pages + 100)
+
+                # B1: Caller-forged page_count CANNOT override computed interior page_count!
+                forged_brief = {**brief, "page_count": exact_pages + 100}
+                bad_pkg = _make_cover_pkg(cov_root / "bad", exact_pages + 100)
                 staged_bad = handlers["publish.stage_release"](
-                    {"brief": updated_brief, "chapters": chapters, "cover_package": bad_pkg}
+                    {"brief": forged_brief, "chapters": chapters_v1, "cover_package": bad_pkg}
                 )
                 self.assertFalse(staged_bad["validation"]["passed"])
                 rid = staged_bad["release"]["release_id"]
                 self.assertTrue(store.verify_applied(staged_bad["changeset_id"], f"release:{rid}"))
-                with self.assertRaises(ValueError):
-                    handlers["publish.assemble_release"]({"release_id": rid})
 
-                # Re-stage with matching exact page_count -> PASSES & assembles verified KDP Release ZIP!
-                good_pkg = _make_cover_pkg(root / "cov_good", exact_pages)
-                staged_ok = handlers["publish.stage_release"](
+                # B2: NaN spine_in MUST fail closed!
+                nan_pkg = _make_cover_pkg(cov_root / "nan", exact_pages, spine_override="nan")
+                staged_nan = handlers["publish.stage_release"](
                     {
                         "release_id": rid,
-                        "brief": updated_brief,
-                        "chapters": chapters,
+                        "brief": brief,
+                        "chapters": chapters_v1,
+                        "cover_package": nan_pkg,
+                    }
+                )
+                self.assertFalse(staged_nan["validation"]["passed"])
+
+                # B4: Out-of-root cover path MUST fail confinement!
+                outside_pkg = _make_cover_pkg(root / "outside", exact_pages)
+                staged_out = handlers["publish.stage_release"](
+                    {
+                        "release_id": rid,
+                        "brief": brief,
+                        "chapters": chapters_v1,
+                        "cover_package": outside_pkg,
+                    }
+                )
+                self.assertFalse(staged_out["validation"]["passed"])
+
+                # Stage v1 with matching cover inside allowed root -> PASSES!
+                good_pkg = _make_cover_pkg(cov_root / "good", exact_pages)
+                staged_v1 = handlers["publish.stage_release"](
+                    {
+                        "release_id": rid,
+                        "brief": brief,
+                        "chapters": chapters_v1,
                         "cover_package": good_pkg,
                     }
                 )
-                self.assertTrue(staged_ok["validation"]["passed"])
-                bundle = handlers["publish.assemble_release"]({"release_id": rid})
-                self.assertEqual(bundle["schema"], "sov.release.bundle@1")
-                with zipfile.ZipFile(bundle["bundle_path"], "r") as zf:
-                    names = set(zf.namelist())
-                    self.assertIn("release_manifest.json", names)
-                    self.assertIn("interior/book.epub", names)
-                    self.assertIn("cover/kdp_paperback_6x9.pdf", names)
-                    manifest = json.loads(zf.read("release_manifest.json"))
-                    self.assertEqual(manifest["page_count"], exact_pages)
+                self.assertTrue(staged_v1["validation"]["passed"])
+                v1_epub_sha = staged_v1["release"]["epub_sha256"]
 
-                # Atomic 1-click Undo (with idempotent expected_changeset_id check) & Redo!
+                # Stage v2 with DIFFERENT chapters -> different EPUB SHA-256 in immutable snapshot dir!
+                staged_v2 = handlers["publish.stage_release"](
+                    {
+                        "release_id": rid,
+                        "brief": brief,
+                        "chapters": _sample_chapters("v2"),
+                        "cover_package": good_pkg,
+                    }
+                )
+                self.assertNotEqual(staged_v2["release"]["epub_sha256"], v1_epub_sha)
+
+                # B3: Undo restores v1 EPUB artifact AND v1 hash, and assemble_release zips v1!
                 with self.assertRaises(ValueError):
                     handlers["publish.undo"](
                         {"release_id": rid, "expected_changeset_id": "cs_wrong"}
                     )
                 undone = handlers["publish.undo"](
-                    {"release_id": rid, "expected_changeset_id": staged_ok["changeset_id"]}
+                    {"release_id": rid, "expected_changeset_id": staged_v2["changeset_id"]}
                 )
-                self.assertFalse(undone["release"]["last_validation"]["passed"])
+                self.assertEqual(undone["release"]["epub_sha256"], v1_epub_sha)
+
+                # B5: expected_changeset_id mismatch blocks assembly; matching v1 succeeds!
+                with self.assertRaises(ValueError):
+                    handlers["publish.assemble_release"](
+                        {"release_id": rid, "expected_changeset_id": staged_v2["changeset_id"]}
+                    )
+                bundle = handlers["publish.assemble_release"](
+                    {"release_id": rid, "expected_changeset_id": staged_v1["changeset_id"]}
+                )
+                with zipfile.ZipFile(bundle["bundle_path"], "r") as zf:
+                    manifest = json.loads(zf.read("release_manifest.json"))
+                    self.assertEqual(manifest["page_count"], exact_pages)
+                    self.assertEqual(
+                        hashlib.sha256(zf.read("interior/book.epub")).hexdigest(), v1_epub_sha
+                    )
+
+                # Redo restores v2!
                 redone = handlers["publish.redo"](
-                    {"release_id": rid, "expected_changeset_id": staged_ok["changeset_id"]}
+                    {"release_id": rid, "expected_changeset_id": staged_v2["changeset_id"]}
                 )
-                self.assertTrue(redone["release"]["last_validation"]["passed"])
+                self.assertEqual(
+                    redone["release"]["epub_sha256"], staged_v2["release"]["epub_sha256"]
+                )
 
                 # Path-traversal release_id rejected cleanly!
                 with self.assertRaises(ValueError):
                     store.get_release("../escape")
 
-                # Runnable stdio MCP server handles malformed JSON & fails-closed on Tier-2 assemble_release!
+                # Runnable stdio MCP ignores notifications without id & fails-closed on Tier-2 assemble!
                 stdin_buf = io.StringIO(
                     "{bad-json}\n"
                     + json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+                    + "\n"
+                    + json.dumps(
+                        {"jsonrpc": "2.0", "method": "notifications/initialized", "params": {}}
+                    )
                     + "\n"
                     + json.dumps(
                         {
@@ -164,14 +217,13 @@ class TestSovBridge(unittest.TestCase):
                 stdout_buf = io.StringIO()
                 serve_stdio(store, stdin=stdin_buf, stdout=stdout_buf)
                 lines = [json.loads(x) for x in stdout_buf.getvalue().splitlines() if x.strip()]
+                self.assertEqual(len(lines), 4)
                 self.assertEqual(lines[0]["error"]["code"], -32700)
                 self.assertEqual(lines[1]["result"]["serverInfo"]["name"], "publish-desk-mcp")
                 self.assertEqual(
                     lines[2]["result"]["structuredContent"]["status"], "REQUIRES_CONFIRMATION"
                 )
-                self.assertIn(
-                    "ui/notifications/initialized", lines[3]["result"]["contents"][0]["text"]
-                )
+                self.assertIn("expected_changeset_id", lines[3]["result"]["contents"][0]["text"])
             finally:
                 store.close()
 
