@@ -1,16 +1,14 @@
 default_action: deny
+max_index_bytes: 8192
+audit_classes:
+  - manuscript
+  - release_export
+
 rules:
-  - tool: publish.compile_interior
-    action: allow
-  - tool: publish.compile_epub
-    action: allow
-  - tool: publish.stage_release
-    action: reversible_write
-  - tool: publish.validate_release
-    action: allow
-  - tool: publish.assemble_release
-    action: confirm
-  - tool: publish.undo
-    action: allow
-  - tool: publish.redo
-    action: allow
+  publish.compile_interior: allow
+  publish.compile_epub: allow
+  publish.validate_release: allow
+  publish.undo: allow
+  publish.redo: allow
+  publish.stage_release: reversible_write
+  publish.assemble_release: confirm
