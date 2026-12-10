@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+import re
 import tempfile
 import unittest
 from pathlib import Path
 
 from sov_pub_kit.wordpress_rest import build_article_tool_handlers
+
+
+def _extract_tool_block(yaml_text: str, tool_name: str) -> str:
+    marker = f'  - name: "{tool_name}"'
+    start = yaml_text.index(marker)
+    rest = yaml_text[start + len(marker) :]
+    nxt = re.search(r"\n  - name: ", rest)
+    return rest[: nxt.start()] if nxt else rest
 
 
 class CompileArticleScopeTest(unittest.TestCase):
@@ -43,16 +52,11 @@ class CompileArticleScopeTest(unittest.TestCase):
                 )
 
     def test_tools_yaml_declares_release_id_and_slug_pattern(self) -> None:
-        import yaml  # type: ignore[import-untyped]
-
-        data = yaml.safe_load(
-            (Path(__file__).resolve().parents[1] / "packs" / "publish-desk" / "tools.yaml").read_text(
-                encoding="utf-8"
-            )
-        )
-        by_name = {t["name"]: t["input_schema"]["properties"] for t in data["tools"]}
+        tools_path = Path(__file__).resolve().parents[1] / "packs" / "publish-desk" / "tools.yaml"
+        text = tools_path.read_text(encoding="utf-8")
         for tool in ("publish.compile_article", "publish.wordpress_post"):
-            self.assertIn("release_id", by_name[tool])
-            self.assertEqual(by_name[tool]["release_id"]["pattern"], "^[a-zA-Z0-9_-]{1,48}$")
-            self.assertEqual(by_name[tool]["slug"]["pattern"], "^[a-zA-Z0-9_-]{1,48}$")
-        self.assertNotIn("release_id", by_name["publish.reconcile_wordpress_op"])
+            block = _extract_tool_block(text, tool)
+            self.assertIn('release_id: { type: string, pattern: "^[a-zA-Z0-9_-]{1,48}$" }', block)
+            self.assertIn('slug: { type: string, pattern: "^[a-zA-Z0-9_-]{1,48}$" }', block)
+        reconcile_block = _extract_tool_block(text, "publish.reconcile_wordpress_op")
+        self.assertNotIn("release_id:", reconcile_block)
