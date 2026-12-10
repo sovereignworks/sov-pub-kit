@@ -1,4 +1,5 @@
 """Deterministic book release pipeline with content-bound author proof approval."""
+
 from __future__ import annotations
 
 import copy
@@ -131,7 +132,12 @@ def release_approved_book(
         existing_list = list(existing_entries)
         seen_ids = {_entry_identifier(e) for e in existing_list}
         entry = opds.entry_from_book(
-            spec, out_epub, preflight_copy, href=opds_href, shelf=shelf, allow_ku_internal=allow_ku_internal
+            spec,
+            out_epub,
+            preflight_copy,
+            href=opds_href,
+            shelf=shelf,
+            allow_ku_internal=allow_ku_internal,
         )
         if entry.identifier in seen_ids:
             raise ValueError("duplicate opds identifier")

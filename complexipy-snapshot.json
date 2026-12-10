@@ -1,0 +1,114 @@
+[
+  {
+    "path": "sov_pub_kit/epub_extract.py",
+    "file_name": "epub_extract.py",
+    "functions": [
+      {
+        "name": "_blocks",
+        "complexity": 42
+      },
+      {
+        "name": "_extract_epub",
+        "complexity": 57
+      }
+    ]
+  },
+  {
+    "path": "sov_pub_kit/opds.py",
+    "file_name": "opds.py",
+    "functions": [
+      {
+        "name": "_components_ok",
+        "complexity": 16
+      },
+      {
+        "name": "_validate_href",
+        "complexity": 16
+      },
+      {
+        "name": "_netloc_ok",
+        "complexity": 29
+      },
+      {
+        "name": "_langtag",
+        "complexity": 39
+      }
+    ]
+  },
+  {
+    "path": "sov_pub_kit/page_checker.py",
+    "file_name": "page_checker.py",
+    "functions": [
+      {
+        "name": "check_book_pages",
+        "complexity": 16
+      },
+      {
+        "name": "check_page",
+        "complexity": 32
+      }
+    ]
+  },
+  {
+    "path": "sov_pub_kit/page_cli.py",
+    "file_name": "page_cli.py",
+    "functions": [
+      {
+        "name": "run_pages_json",
+        "complexity": 21
+      }
+    ]
+  },
+  {
+    "path": "sov_pub_kit/pdf_extract.py",
+    "file_name": "pdf_extract.py",
+    "functions": [
+      {
+        "name": "parse_bbox_layout_xml",
+        "complexity": 23
+      },
+      {
+        "name": "_run_pdftotext_bounded",
+        "complexity": 36
+      }
+    ]
+  },
+  {
+    "path": "sov_pub_kit/pipeline.py",
+    "file_name": "pipeline.py",
+    "functions": [
+      {
+        "name": "release_approved_book",
+        "complexity": 16
+      }
+    ]
+  },
+  {
+    "path": "sov_pub_kit/print_pdf.py",
+    "file_name": "print_pdf.py",
+    "functions": [
+      {
+        "name": "compile_print_pdf",
+        "complexity": 19
+      },
+      {
+        "name": "_paragraphs",
+        "complexity": 21
+      }
+    ]
+  },
+  {
+    "path": "sov_pub_kit/publishing.py",
+    "file_name": "publishing.py",
+    "functions": [
+      {
+        "name": "run_preflight",
+        "complexity": 21
+      },
+      {
+        "name": "_validate_epub_archive",
+        "complexity": 91
+      }
+    ]
+  }
+]

@@ -1,6 +1,7 @@
 """Locked synthetic contract tests; run with python -W error -m unittest discover.
 Findings: implementation was not inspected or executed; no files were written.
 """
+
 import dataclasses
 import hashlib
 import json
@@ -26,30 +27,43 @@ class ChannelsLockedTests(unittest.TestCase):
         self.report = {"ok": True, "sha256": self.digest}
 
     def spec(self, **changes):
-        values = dict(title="Synthetic Title", author="Synthetic Author",
-                      language="en", isbn13=ISBN, ku_enrolled=False)
+        values = dict(
+            title="Synthetic Title",
+            author="Synthetic Author",
+            language="en",
+            isbn13=ISBN,
+            ku_enrolled=False,
+        )
         values.update(changes)
         return BookSpec(**values)
 
     def packet(self, channel="kdp_ebook", spec=None, report=None):
         return build_channel_packet(
-            self.spec() if spec is None else spec, self.path,
-            self.report if report is None else report, channel)
+            self.spec() if spec is None else spec,
+            self.path,
+            self.report if report is None else report,
+            channel,
+        )
 
     def assert_packet(self, packet, channel, spec, isbn):
-        expected = dict(channel=channel, title=spec.title, author=spec.author,
-                        language=spec.language, isbn13=isbn,
-                        trim_inches=list(spec.trim_inches),
-                        artifact_sha256=self.digest)
+        expected = dict(
+            channel=channel,
+            title=spec.title,
+            author=spec.author,
+            language=spec.language,
+            isbn13=isbn,
+            trim_inches=list(spec.trim_inches),
+            artifact_sha256=self.digest,
+        )
         canonical = json.dumps(expected, sort_keys=True, separators=(",", ":"))
-        expected["packet_sha256"] = hashlib.sha256(
-            canonical.encode("utf-8")).hexdigest()
+        expected["packet_sha256"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         self.assertEqual(packet, expected)
         self.assertIsInstance(packet["trim_inches"], list)
 
     def test_isbn_normalization_and_both_prefixes(self):
         for raw, normalized in (
-            (ISBN, ISBN), (ISBN_ALT, ISBN_ALT),
+            (ISBN, ISBN),
+            (ISBN_ALT, ISBN_ALT),
             (" 978-0-0000-0000-2 ", ISBN),
             ("9 7 9 - 0 0 0 0 0 0 0 0 0 - 1", ISBN_ALT),
         ):
@@ -57,11 +71,21 @@ class ChannelsLockedTests(unittest.TestCase):
                 self.assertEqual(validate_isbn13(raw), normalized)
 
     def test_isbn_rejects_malformed_and_non_ascii_digits(self):
-        invalid = ("", " - ", ISBN[:-1], ISBN + "0", "0000000000000",
-                   "9770000000003", "\t" + ISBN, ISBN + "\n",
-                   ISBN[:3] + "\u00a0" + ISBN[3:],
-                   ISBN.replace("0", "\u0660"), ISBN.replace("0", "\uff10"),
-                   ISBN[:3] + "\u2010" + ISBN[3:], ISBN[:-1] + "x")
+        invalid = (
+            "",
+            " - ",
+            ISBN[:-1],
+            ISBN + "0",
+            "0000000000000",
+            "9770000000003",
+            "\t" + ISBN,
+            ISBN + "\n",
+            ISBN[:3] + "\u00a0" + ISBN[3:],
+            ISBN.replace("0", "\u0660"),
+            ISBN.replace("0", "\uff10"),
+            ISBN[:3] + "\u2010" + ISBN[3:],
+            ISBN[:-1] + "x",
+        )
         for value in invalid:
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
@@ -72,7 +96,7 @@ class ChannelsLockedTests(unittest.TestCase):
             for replacement in "0123456789":
                 if replacement == original:
                     continue
-                corrupted = ISBN[:index] + replacement + ISBN[index + 1:]
+                corrupted = ISBN[:index] + replacement + ISBN[index + 1 :]
                 with self.subTest(value=corrupted):
                     with self.assertRaises(ValueError):
                         validate_isbn13(corrupted)
@@ -101,10 +125,12 @@ class ChannelsLockedTests(unittest.TestCase):
 
     def test_preflight_requires_literal_true_and_matching_digest(self):
         reports = [{}, {"ok": True}, {"sha256": self.digest}]
-        reports += [dict(ok=value, sha256=self.digest)
-                    for value in (False, None, 0, 1, "true", [], {})]
-        reports += [dict(ok=True, sha256=value)
-                    for value in (None, "", "0" * 64, self.digest.upper())]
+        reports += [
+            dict(ok=value, sha256=self.digest) for value in (False, None, 0, 1, "true", [], {})
+        ]
+        reports += [
+            dict(ok=True, sha256=value) for value in (None, "", "0" * 64, self.digest.upper())
+        ]
         for channel in CHANNELS:
             for report in reports:
                 with self.subTest(channel=channel, report=report):
@@ -126,11 +152,11 @@ class ChannelsLockedTests(unittest.TestCase):
                     if channel == "wide_ebook" and enrolled is not False:
                         with self.assertRaises(ValueError) as caught:
                             self.packet(channel, spec)
-                        self.assertEqual(str(caught.exception),
-                                         "KU exclusivity undecided or active")
+                        self.assertEqual(
+                            str(caught.exception), "KU exclusivity undecided or active"
+                        )
                     else:
-                        self.assert_packet(self.packet(channel, spec), channel,
-                                           spec, ISBN)
+                        self.assert_packet(self.packet(channel, spec), channel, spec, ISBN)
 
     def test_missing_and_invalid_isbn_guards(self):
         for channel in CHANNELS:
@@ -138,8 +164,7 @@ class ChannelsLockedTests(unittest.TestCase):
                 with self.subTest(channel=channel, isbn=isbn):
                     spec = self.spec(isbn13=isbn)
                     if isbn is None and channel.endswith("_ebook"):
-                        self.assert_packet(self.packet(channel, spec), channel,
-                                           spec, None)
+                        self.assert_packet(self.packet(channel, spec), channel, spec, None)
                     else:
                         with self.assertRaises(ValueError):
                             self.packet(channel, spec)

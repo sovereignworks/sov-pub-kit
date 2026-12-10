@@ -26,7 +26,9 @@ def resolve_git_sha(app_root: Path | None = None) -> str:
     if _SHA_RE.match(text):
         return text
     try:
-        out = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, timeout=3)
+        out = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, timeout=3
+        )
         sha = out.stdout.strip().lower()
     except (OSError, subprocess.TimeoutExpired):
         return "unknown"
@@ -48,7 +50,9 @@ def _reject_constant(value: str) -> None:
     raise ValueError(value)
 
 
-def load_reports(reports_dir: Path | None, *, max_files: int = 50, max_bytes: int = 2_000_000) -> dict:
+def load_reports(
+    reports_dir: Path | None, *, max_files: int = 50, max_bytes: int = 2_000_000
+) -> dict:
     if reports_dir is None or not Path(reports_dir).is_dir():
         return {"books": [], "rejected": [], "reports_dir_ok": False}
     books: list[dict] = []
@@ -89,7 +93,9 @@ def _render_html(sha: str, poppler: str, report: dict) -> bytes:
         errors = _count(book.get("errors", 0))
         warnings = _count(book.get("warnings", 0))
         badge = "PASS" if errors == 0 else "BLOCKED"
-        rows.append(f"<tr><td>{title}</td><td>{pages}</td><td>{errors}</td><td>{warnings}</td><td>{badge}</td></tr>")
+        rows.append(
+            f"<tr><td>{title}</td><td>{pages}</td><td>{errors}</td><td>{warnings}</td><td>{badge}</td></tr>"
+        )
     body = "".join(rows) or '<tr><td colspan="5">No reports</td></tr>'
     page = (
         "<!doctype html><html><head><meta charset='utf-8'>"
@@ -104,7 +110,14 @@ def _render_html(sha: str, poppler: str, report: dict) -> bytes:
     return page.encode("utf-8")
 
 
-def create_server(host: str, port: int, *, reports_dir: Path | None = None, git_sha: str | None = None, poppler_version: str | None = None) -> ThreadingHTTPServer:
+def create_server(
+    host: str,
+    port: int,
+    *,
+    reports_dir: Path | None = None,
+    git_sha: str | None = None,
+    poppler_version: str | None = None,
+) -> ThreadingHTTPServer:
     sha = git_sha if git_sha is not None else resolve_git_sha()
     poppler = poppler_version if poppler_version is not None else detect_poppler_version()
     resolved_dir = Path(reports_dir) if reports_dir is not None else None
@@ -129,11 +142,17 @@ def create_server(host: str, port: int, *, reports_dir: Path | None = None, git_
         def do_GET(self) -> None:
             path = urlparse(self.path).path
             if path == "/health":
-                self._json(200, {"ok": True, "service": "sov-pub-kit", "git_sha": sha, "poppler": poppler})
+                self._json(
+                    200, {"ok": True, "service": "sov-pub-kit", "git_sha": sha, "poppler": poppler}
+                )
             elif path == "/api/reports":
                 self._json(200, load_reports(resolved_dir))
             elif path == "/":
-                self._send(200, "text/html; charset=utf-8", _render_html(sha, poppler, load_reports(resolved_dir)))
+                self._send(
+                    200,
+                    "text/html; charset=utf-8",
+                    _render_html(sha, poppler, load_reports(resolved_dir)),
+                )
             else:
                 self._json(404, {"error": "not found"})
 

@@ -20,18 +20,23 @@ class PipelineLockedTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.out = Path(self.tmp.name) / "proof.epub"
         self.spec = channels.BookSpec(
-            title="The Compass", author="Ada Author", language="en",
-            isbn13="9780306406157", ku_enrolled=False,
+            title="The Compass",
+            author="Ada Author",
+            language="en",
+            isbn13="9780306406157",
+            ku_enrolled=False,
         )
         self.chapters = [
             publishing.Chapter(
-                "arrival", "Arrival",
+                "arrival",
+                "Arrival",
                 "# Arrival\n\nA **mistyped compass** guided the traveler.\n\n"
                 "- Pack water\n- Follow the trail\n\n"
                 "The morning was quiet, and the road led toward the sea.",
             ),
             publishing.Chapter(
-                "return", "Return",
+                "return",
+                "Return",
                 "# Return\n\nThe traveler found a *quiet harbor*.\n\n"
                 "> Every journey leaves a story.\n\n"
                 "At sunset the traveler returned home with a new story.",
@@ -49,7 +54,9 @@ class PipelineLockedTests(unittest.TestCase):
     def proof(self, spec=None):
         return pipeline.build_proof_stage(
             self.spec if spec is None else spec,
-            self.chapters, self.corrections, self.out,
+            self.chapters,
+            self.corrections,
+            self.out,
         )
 
     def approval(self, receipt):
@@ -57,8 +64,11 @@ class PipelineLockedTests(unittest.TestCase):
 
     def release(self, receipt, approval=None, **kwargs):
         return pipeline.release_approved_book(
-            self.spec, self.out, receipt,
-            self.approval(receipt) if approval is None else approval, **kwargs,
+            self.spec,
+            self.out,
+            receipt,
+            self.approval(receipt) if approval is None else approval,
+            **kwargs,
         )
 
     def test_approval_validation_and_immutability(self):
@@ -66,8 +76,15 @@ class PipelineLockedTests(unittest.TestCase):
         self.assertEqual(approval.note, "")
         with self.assertRaises(FrozenInstanceError):
             approval.approved_by = "Someone Else"
-        for digest in ("", "a" * 63, "a" * 65, "A" * 64,
-                       "g" * 64, "a" * 64 + "\n", "\n" + "a" * 64):
+        for digest in (
+            "",
+            "a" * 63,
+            "a" * 65,
+            "A" * 64,
+            "g" * 64,
+            "a" * 64 + "\n",
+            "\n" + "a" * 64,
+        ):
             with self.subTest(digest=repr(digest)), self.assertRaises(ValueError):
                 pipeline.AuthorProofApproval(digest, "Ada Author")
         for author in ("", " ", "\t\n"):
@@ -88,8 +105,9 @@ class PipelineLockedTests(unittest.TestCase):
         self.assertIsInstance(receipt["balance"], dict)
         with zipfile.ZipFile(self.out) as archive:
             self.assertEqual(archive.read("mimetype"), b"application/epub+zip")
-            text = "\n".join(archive.read(n).decode("utf-8")
-                             for n in archive.namelist() if n.endswith(".xhtml"))
+            text = "\n".join(
+                archive.read(n).decode("utf-8") for n in archive.namelist() if n.endswith(".xhtml")
+            )
         self.assertIn("corrected compass", text)
         self.assertNotIn("mistyped compass", text)
         self.assertNotIn("REVERTED_SENTINEL", text)
@@ -104,16 +122,21 @@ class PipelineLockedTests(unittest.TestCase):
         expected_entry = opds.entry_from_book(
             self.spec, self.out, receipt["preflight"], "books/compass.epub"
         )
-        self.assertEqual(released, {
-            "stage": "released", "epub_sha256": digest,
-            "approved_by": "Ada Author",
-            "channel_packets": {"kdp_ebook": channels.build_channel_packet(
-                self.spec, self.out, receipt["preflight"], "kdp_ebook")},
-            "opds_catalog": opds.build_opds_catalog(
-                "Catalog", "opds.json", [expected_entry]),
-        })
-        self.assertEqual(self.release(receipt, opds_href="books/compass.epub"),
-                         released)
+        self.assertEqual(
+            released,
+            {
+                "stage": "released",
+                "epub_sha256": digest,
+                "approved_by": "Ada Author",
+                "channel_packets": {
+                    "kdp_ebook": channels.build_channel_packet(
+                        self.spec, self.out, receipt["preflight"], "kdp_ebook"
+                    )
+                },
+                "opds_catalog": opds.build_opds_catalog("Catalog", "opds.json", [expected_entry]),
+            },
+        )
+        self.assertEqual(self.release(receipt, opds_href="books/compass.epub"), released)
         self.assertIsNone(self.release(receipt)["opds_catalog"])
 
     def test_byte_tampering_invalidates_approval(self):
@@ -159,27 +182,33 @@ class PipelineLockedTests(unittest.TestCase):
             with self.subTest(names=names), self.assertRaises(ValueError):
                 self.release(receipt, channels_to_build=names)
         entry = opds.entry_from_book(
-            self.spec, self.out, receipt["preflight"], "books/compass.epub")
+            self.spec, self.out, receipt["preflight"], "books/compass.epub"
+        )
         for entries in ([entry], [entry, entry]):
             with self.subTest(count=len(entries)), self.assertRaises(ValueError):
-                self.release(receipt, opds_href="books/compass.epub",
-                             existing_entries=entries)
+                self.release(receipt, opds_href="books/compass.epub", existing_entries=entries)
 
     def test_ku_guard_blocks_wide_channel_and_public_opds(self):
-        self.spec = channels.BookSpec("The Compass", "Ada Author", "en",
-                                      ku_enrolled=True)
+        self.spec = channels.BookSpec("The Compass", "Ada Author", "en", ku_enrolled=True)
         receipt = self.proof()
-        for options in ({"channels_to_build": ("wide_ebook",)},
-                        {"opds_href": "books/compass.epub"}):
+        for options in (
+            {"channels_to_build": ("wide_ebook",)},
+            {"opds_href": "books/compass.epub"},
+        ):
             with self.subTest(options=options), self.assertRaises(ValueError):
                 self.release(receipt, **options)
 
     def test_qa_r1_strict_types_unicode_immutability_and_both_compare_digest_calls(self):
         # Non-str approval fields rejected with ValueError; Unicode author accepted
-        self.assertEqual(pipeline.AuthorProofApproval("a" * 64, "Ren\u00e9e").approved_by, "Ren\u00e9e")
+        self.assertEqual(
+            pipeline.AuthorProofApproval("a" * 64, "Ren\u00e9e").approved_by, "Ren\u00e9e"
+        )
         for bad_sha, bad_by, bad_note in (
-            (None, "Ada", ""), (b"a" * 64, "Ada", ""), ("a" * 64, None, ""),
-            ("a" * 64, b"Ada", ""), ("a" * 64, "Ada", 123),
+            (None, "Ada", ""),
+            (b"a" * 64, "Ada", ""),
+            ("a" * 64, None, ""),
+            ("a" * 64, b"Ada", ""),
+            ("a" * 64, "Ada", 123),
         ):
             with self.assertRaises(ValueError):
                 pipeline.AuthorProofApproval(bad_sha, bad_by, bad_note)
@@ -195,8 +224,12 @@ class PipelineLockedTests(unittest.TestCase):
                 return True if k == "ok" else d
 
         for bad_rcpt in (
-            None, [], DictLike(), {"ok": True, "preflight": DictLike(), "epub_sha256": receipt["epub_sha256"]},
-            {"ok": True, "preflight": {"ok": True}}, {"ok": True, "preflight": {"ok": True}, "epub_sha256": 123},
+            None,
+            [],
+            DictLike(),
+            {"ok": True, "preflight": DictLike(), "epub_sha256": receipt["epub_sha256"]},
+            {"ok": True, "preflight": {"ok": True}},
+            {"ok": True, "preflight": {"ok": True}, "epub_sha256": 123},
         ):
             with self.assertRaises(ValueError):
                 self.release(bad_rcpt, approval=self.approval(receipt))

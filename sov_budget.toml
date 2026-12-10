@@ -1,0 +1,33 @@
+schema_version = 1
+mode = "capability_budget"
+
+base_statements = 600
+per_capability_statements = 220
+
+max_file_statements = 260
+max_func_statements = 65
+max_cognitive_complexity = 15
+max_test_file_lines = 500
+max_test_lines = 5000
+max_inline_blob_lines = 35
+min_clone_statements = 12
+forbid_multi_stmt_lines = true
+enforce_format = true
+
+capabilities = [
+  { id = "epub-builder", note = "EPUB3 package assembly and archive validation" },
+  { id = "epub-extractor", note = "Bounded EPUB text & chapter extractor" },
+  { id = "print-pdf", note = "Print-ready PDF layout and compilation" },
+  { id = "opds-catalog", note = "OPDS feed and catalog generation" },
+  { id = "page-checker", note = "Automated layout and local VLM page preflight checker" },
+  { id = "balance-accounting", note = "Royalty and balance accounting ledger" },
+  { id = "preflight-gates", note = "Deterministic publishing preflight validators" },
+  { id = "cli-and-signing", note = "CLI entrypoints and HMAC report signing" },
+]
+
+[file_statement_overrides]
+"sov_pub_kit/publishing.py" = 305
+
+[func_statement_overrides]
+"sov_pub_kit/epub_extract.py:_extract_epub" = 82
+"sov_pub_kit/publishing.py:_validate_epub_archive" = 100
