@@ -7,6 +7,8 @@ import math
 import os
 import re
 import uuid
+import xml.etree.ElementTree as ET
+import zipfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -46,13 +48,16 @@ _MAX_COVER_FILE_BYTES = 100 * 1024 * 1024
 
 
 def parse_chapters(raw_chapters: list[dict[str, Any]]) -> list[Chapter]:
-    if not raw_chapters:
-        raise ValueError("chapters must contain at least one chapter")
+    included = [c for c in raw_chapters if c.get("include_in_edition", True) is not False]
+    if not included:
+        raise ValueError("chapters must contain at least one included chapter")
     out: list[Chapter] = []
-    for idx, item in enumerate(raw_chapters, start=1):
+    for idx, item in enumerate(included, start=1):
         cid = str(item.get("chapter_id") or f"ch_{idx:03d}")
         title = str(item.get("title") or f"Chapter {idx}").strip()
         md = str(item.get("markdown") or item.get("text") or "").strip()
+        if not md:
+            raise ValueError(f"Chapter {cid!r} has empty prose")
         out.append(Chapter(chapter_id=cid, title=title, markdown=md))
     return out
 
@@ -61,14 +66,10 @@ def validate_book_brief(brief: dict[str, Any]) -> dict[str, Any]:
     for key in ("title", "author", "genre"):
         if not str(brief.get(key) or "").strip():
             raise ValueError(f"sov.book.brief@1 missing required field: {key}")
-    trim = str(brief.get("trim_size") or "6x9")
-    if trim not in _TRIM_DIMS:
-        raise ValueError(f"Unsupported trim_size: {trim!r}")
-    paper = str(brief.get("paper_type") or "cream")
-    if paper not in _KDP_THICKNESS:
-        raise ValueError(f"Unsupported paper_type: {paper!r}")
-    isbn = str(brief.get("isbn") or "").strip()
-    if isbn:
+    trim, paper = str(brief.get("trim_size") or "6x9"), str(brief.get("paper_type") or "cream")
+    if trim not in _TRIM_DIMS or paper not in _KDP_THICKNESS:
+        raise ValueError(f"Unsupported trim_size/paper_type: {trim!r}/{paper!r}")
+    if isbn := str(brief.get("isbn") or "").strip():
         validate_isbn13(isbn)
     return {
         **dict(brief),
@@ -95,22 +96,21 @@ def _verify_one_cover_file(fmt: dict[str, Any], roots: list[Path]) -> tuple[str,
         or not _SAFE_ID_RE.fullmatch(fid)
         or "\x00" in raw_p
         or not raw_p
+        or Path(raw_p).is_symlink()
     ):
         return None
-    cand = Path(raw_p)
-    if cand.is_symlink():
-        return None
-    resolved = cand.resolve()
-    if roots and not any(resolved.is_relative_to(r) for r in roots):
-        return None
-    if not resolved.is_file() or resolved.stat().st_size > _MAX_COVER_FILE_BYTES:
+    resolved = Path(raw_p).resolve()
+    if (
+        (roots and not any(resolved.is_relative_to(r) for r in roots))
+        or not resolved.is_file()
+        or resolved.stat().st_size > _MAX_COVER_FILE_BYTES
+    ):
         return None
     raw = resolved.read_bytes()
     digest = hashlib.sha256(raw).hexdigest()
     if digest != str(fmt.get("sha256") or ""):
         return None
-    ext = ".jpg" if kind == "kdp_ebook" else ".pdf"
-    return (f"cover/{fid}{ext}", raw, digest)
+    return (f"cover/{fid}{'.jpg' if kind == 'kdp_ebook' else '.pdf'}", raw, digest)
 
 
 def read_verified_cover_bytes(
@@ -163,8 +163,7 @@ def compile_interior_spec(
     brief: dict[str, Any], raw_chapters: list[dict[str, Any]], out_dir: Path
 ) -> dict[str, Any]:
     """Render deterministic KDP interior Typst source & computed page_count for Cover Studio spine sizing."""
-    clean = validate_book_brief(brief)
-    chapters = parse_chapters(raw_chapters)
+    clean, chapters = validate_book_brief(brief), parse_chapters(raw_chapters)
     trim_w, trim_h = _TRIM_DIMS[clean["trim_size"]]
     spec = BookSpec(
         title=str(clean["title"]),
@@ -173,29 +172,60 @@ def compile_interior_spec(
         isbn13=str(clean.get("isbn") or "") or None,
         trim_inches=(trim_w, trim_h),
     )
-    typst_src = render_typst_source(spec, chapters)
     out_dir.mkdir(parents=True, exist_ok=True)
     typ_path = (out_dir / "interior.typ").resolve()
     tmp_typ = typ_path.with_name(f".interior.{uuid.uuid4().hex[:8]}.tmp")
     try:
-        tmp_typ.write_text(typst_src, encoding="utf-8")
+        tmp_typ.write_text(render_typst_source(spec, chapters), encoding="utf-8")
         os.replace(tmp_typ, typ_path)
     finally:
         tmp_typ.unlink(missing_ok=True)
-    total_words = sum(len(ch.markdown.split()) for ch in chapters)
     words_per_page = max(160, int(265 * (trim_w * trim_h) / 54.0))
-    body_pages = sum(
+    raw_pages = 6 + sum(
         max(2, math.ceil(len(ch.markdown.split()) / words_per_page)) for ch in chapters
     )
-    raw_pages = 6 + body_pages
     exact_pages = max(24, min(828, raw_pages + (raw_pages % 2)))
     return {
         "interior_typ_path": str(typ_path),
         "interior_sha256": hashlib.sha256(typ_path.read_bytes()).hexdigest(),
-        "total_words": total_words,
+        "total_words": sum(len(ch.markdown.split()) for ch in chapters),
         "exact_page_count": exact_pages,
         "updated_brief": {**clean, "page_count": exact_pages},
     }
+
+
+def _check_cover_metadata_parity(
+    clean: dict[str, Any], cover_package: dict[str, Any]
+) -> tuple[bool, str]:
+    if cover_package.get("stale") is True:
+        return False, "Cover package is stale; re-render cover before release"
+    rel_title, cov_title = (
+        str(clean["title"]).strip(),
+        str(cover_package.get("book_title") or "").strip(),
+    )
+    if cov_title and cov_title != rel_title:
+        return False, f"Cover title mismatch: cover={cov_title!r} vs release={rel_title!r}"
+    return True, f"Cover metadata matches release ({rel_title!r})"
+
+
+def _check_epub_content_parity(epub_path: Path, chapters: list[Chapter]) -> tuple[bool, str]:
+    try:
+        with zipfile.ZipFile(epub_path, "r") as zf:
+            text = " ".join(
+                " ".join(ET.fromstring(zf.read(n)).itertext())
+                for n in zf.namelist()
+                if n.endswith(".xhtml") and not n.endswith("nav.xhtml")
+            )
+    except (zipfile.BadZipFile, OSError, ET.ParseError):
+        return False, "Failed to inspect EPUB XHTML content"
+    rendered = " ".join(re.findall(r"[a-z0-9]+", text.lower()))
+    if not rendered:
+        return False, "EPUB contains no readable chapter prose"
+    for ch in chapters:
+        toks = re.findall(r"[a-z0-9]+", ch.markdown.lower())
+        if not toks or any(p not in rendered for p in (" ".join(toks[:8]), " ".join(toks[-8:]))):
+            return False, f"EPUB missing prose for chapter {ch.chapter_id!r}"
+    return True, f"Verified prose content for {len(chapters)} chapters in EPUB"
 
 
 def validate_release_artifacts(
@@ -207,11 +237,15 @@ def validate_release_artifacts(
     computed_page_count: int,
     allowed_cover_roots: Sequence[Path] = (),
 ) -> tuple[dict[str, Any], list[tuple[str, bytes, str]]]:
-    """Cross-artifact KDP release gate verifying EPUB3, single-read cover SHA-256, and computed spine parity."""
+    """Cross-artifact KDP release gate verifying EPUB3, content parity, cover metadata, SHA-256, and spine parity."""
     clean = validate_book_brief(brief)
-    checks: list[dict[str, Any]] = []
     ep_rep = run_preflight(epub_path, chapters)
-    checks.append(
+    cov_ok = bool((cover_package.get("preflight") or {}).get("passed"))
+    files_ok, files_msg, cover_blobs = read_verified_cover_bytes(cover_package, allowed_cover_roots)
+    sp_ok, sp_msg = check_spine_parity(computed_page_count, str(clean["paper_type"]), cover_package)
+    meta_ok, meta_msg = _check_cover_metadata_parity(clean, cover_package)
+    body_ok, body_msg = _check_epub_content_parity(epub_path, chapters)
+    checks: list[dict[str, Any]] = [
         {
             "name": "epub3_preflight",
             "ok": bool(ep_rep.get("ok")),
@@ -220,20 +254,17 @@ def validate_release_artifacts(
                 if ep_rep.get("ok")
                 else "; ".join(ep_rep.get("blockers") or ["epub failed"])
             ),
-        }
-    )
-    cov_ok = bool((cover_package.get("preflight") or {}).get("passed"))
-    checks.append(
+        },
+        {"name": "epub_content_parity", "ok": body_ok, "detail": body_msg},
         {
             "name": "cover_preflight",
             "ok": cov_ok,
             "detail": "sov.cover.package@1 preflight PASS" if cov_ok else "Cover preflight failed",
-        }
-    )
-    files_ok, files_msg, cover_blobs = read_verified_cover_bytes(cover_package, allowed_cover_roots)
-    checks.append({"name": "cover_sha256_integrity", "ok": files_ok, "detail": files_msg})
-    sp_ok, sp_msg = check_spine_parity(computed_page_count, str(clean["paper_type"]), cover_package)
-    checks.append({"name": "interior_cover_spine_parity", "ok": sp_ok, "detail": sp_msg})
+        },
+        {"name": "cover_metadata_parity", "ok": meta_ok, "detail": meta_msg},
+        {"name": "cover_sha256_integrity", "ok": files_ok, "detail": files_msg},
+        {"name": "interior_cover_spine_parity", "ok": sp_ok, "detail": sp_msg},
+    ]
     report = {
         "passed": all(c["ok"] for c in checks),
         "checks": checks,

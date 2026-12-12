@@ -17,4 +17,4 @@ health_endpoint = "/health"
 
 [contracts_v12]
 consumes = ["sov.book.brief@1", "sov.cover.package@1"]
-produces = ["sov.release.bundle@1"]
+produces = ["sov.release.bundle@1", "sov.article.bundle@1"]
