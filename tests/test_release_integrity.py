@@ -169,6 +169,43 @@ class ReleaseIntegrityTests(unittest.TestCase):
                 self.assertFalse(rep["passed"])
                 by_name = {c["name"]: c for c in rep["checks"]}
                 self.assertFalse(by_name["epub_content_parity"]["ok"])
+                # 2. Blank ch_001 when ch_002 contains the exact same prose -> per-chapter parity MUST still fail!
+                dup_ch = [
+                    {"chapter_id": "ch_001", "title": "Ch 1", "markdown": "The ship sailed away."},
+                    {
+                        "chapter_id": "ch_002",
+                        "title": "Ch 2",
+                        "markdown": "At dawn the ship sailed away.",
+                    },
+                ]
+                dup_pages = compile_interior_spec(brief, dup_ch, root / "int3")["exact_page_count"]
+                dup_cov = _make_cover(cov_root / "dup", dup_pages, title="The New Harbor")
+                staged_dup = store.stage_release(
+                    brief=brief, chapters=dup_ch, cover_package=dup_cov, release_id="rel_t5"
+                )
+                self.assertTrue(staged_dup["ok"], staged_dup)
+                blanked = root / "blanked_ch1.epub"
+                with (
+                    zipfile.ZipFile(staged_dup["release"]["epub_path"], "r") as zin,
+                    zipfile.ZipFile(blanked, "w") as zout,
+                ):
+                    for info in zin.infolist():
+                        data = zin.read(info.filename)
+                        if info.filename.endswith("ch_001.xhtml"):
+                            data = b'<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p></p></body></html>'
+                        zout.writestr(info, data)
+                rep_dup, _ = validate_release_artifacts(
+                    brief,
+                    parse_chapters(dup_ch),
+                    blanked,
+                    dup_cov,
+                    computed_page_count=dup_pages,
+                    allowed_cover_roots=[cov_root],
+                )
+                self.assertFalse(rep_dup["passed"])
+                self.assertFalse(
+                    {c["name"]: c for c in rep_dup["checks"]}["epub_content_parity"]["ok"]
+                )
             finally:
                 store.close()
 

@@ -212,20 +212,15 @@ def _check_cover_metadata_parity(
 def _check_epub_content_parity(epub_path: Path, chapters: list[Chapter]) -> tuple[bool, str]:
     try:
         with zipfile.ZipFile(epub_path, "r") as zf:
-            rendered = " ".join(
-                re.findall(
-                    r"\w+",
-                    " ".join(
-                        " ".join(ET.fromstring(zf.read(n)).itertext())
-                        for n in zf.namelist()
-                        if n.endswith(".xhtml") and posixpath.basename(n) != "nav.xhtml"
-                    ).casefold(),
+            docs = {
+                posixpath.basename(n): " ".join(
+                    re.findall(r"\w+", " ".join(ET.fromstring(zf.read(n)).itertext()).casefold())
                 )
-            )
+                for n in zf.namelist()
+                if n.endswith(".xhtml") and posixpath.basename(n) != "nav.xhtml"
+            }
     except (zipfile.BadZipFile, OSError, ET.ParseError):
         return False, "Failed to inspect EPUB XHTML content"
-    if not rendered:
-        return False, "EPUB contains no readable chapter prose"
     for ch in chapters:
         exp = " ".join(
             re.findall(
@@ -235,6 +230,7 @@ def _check_epub_content_parity(epub_path: Path, chapters: list[Chapter]) -> tupl
                 ).casefold(),
             )
         )
+        rendered = docs.get(f"{ch.chapter_id}.xhtml", "")
         if not exp or exp not in rendered:
             return False, f"EPUB missing prose for chapter {ch.chapter_id!r}"
     return True, f"Verified prose content for {len(chapters)} chapters in EPUB"
