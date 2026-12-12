@@ -192,7 +192,12 @@ class ReleaseIntegrityTests(unittest.TestCase):
                     for info in zin.infolist():
                         data = zin.read(info.filename)
                         if info.filename.endswith("ch_001.xhtml"):
-                            data = b'<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p></p></body></html>'
+                            data = (
+                                b'<?xml version="1.0" encoding="utf-8"?>'
+                                b'<html xmlns="http://www.w3.org/1999/xhtml">'
+                                b"<head><title>The ship sailed away.</title></head>"
+                                b"<body><p></p></body></html>"
+                            )
                         zout.writestr(info, data)
                 rep_dup, _ = validate_release_artifacts(
                     brief,

@@ -209,13 +209,28 @@ def _check_cover_metadata_parity(
     return True, f"Cover metadata matches release ({rel_title!r})"
 
 
+def _xhtml_body_words(raw: bytes) -> str:
+    root = ET.fromstring(raw)
+    body = next(
+        (
+            b
+            for b in (root.find("{http://www.w3.org/1999/xhtml}body"), root.find("body"))
+            if b is not None
+        ),
+        None,
+    )
+    return (
+        " ".join(re.findall(r"\w+", " ".join(body.itertext()).casefold()))
+        if body is not None
+        else ""
+    )
+
+
 def _check_epub_content_parity(epub_path: Path, chapters: list[Chapter]) -> tuple[bool, str]:
     try:
         with zipfile.ZipFile(epub_path, "r") as zf:
             docs = {
-                posixpath.basename(n): " ".join(
-                    re.findall(r"\w+", " ".join(ET.fromstring(zf.read(n)).itertext()).casefold())
-                )
+                posixpath.basename(n): _xhtml_body_words(zf.read(n))
                 for n in zf.namelist()
                 if n.endswith(".xhtml") and posixpath.basename(n) != "nav.xhtml"
             }
@@ -230,8 +245,7 @@ def _check_epub_content_parity(epub_path: Path, chapters: list[Chapter]) -> tupl
                 ).casefold(),
             )
         )
-        rendered = docs.get(f"{ch.chapter_id}.xhtml", "")
-        if not exp or exp not in rendered:
+        if not exp or exp not in docs.get(f"{ch.chapter_id}.xhtml", ""):
             return False, f"EPUB missing prose for chapter {ch.chapter_id!r}"
     return True, f"Verified prose content for {len(chapters)} chapters in EPUB"
 
