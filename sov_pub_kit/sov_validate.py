@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 import os
+import posixpath
 import re
 import uuid
 import xml.etree.ElementTree as ET
@@ -15,7 +16,7 @@ from typing import Any
 
 from sov_pub_kit.channels import BookSpec, validate_isbn13
 from sov_pub_kit.print_pdf import render_typst_source
-from sov_pub_kit.publishing import Chapter, run_preflight
+from sov_pub_kit.publishing import Chapter, _markdown_body, run_preflight
 
 _KDP_THICKNESS = {
     "white": 0.002252,
@@ -211,19 +212,30 @@ def _check_cover_metadata_parity(
 def _check_epub_content_parity(epub_path: Path, chapters: list[Chapter]) -> tuple[bool, str]:
     try:
         with zipfile.ZipFile(epub_path, "r") as zf:
-            text = " ".join(
-                " ".join(ET.fromstring(zf.read(n)).itertext())
-                for n in zf.namelist()
-                if n.endswith(".xhtml") and not n.endswith("nav.xhtml")
+            rendered = " ".join(
+                re.findall(
+                    r"\w+",
+                    " ".join(
+                        " ".join(ET.fromstring(zf.read(n)).itertext())
+                        for n in zf.namelist()
+                        if n.endswith(".xhtml") and posixpath.basename(n) != "nav.xhtml"
+                    ).casefold(),
+                )
             )
     except (zipfile.BadZipFile, OSError, ET.ParseError):
         return False, "Failed to inspect EPUB XHTML content"
-    rendered = " ".join(re.findall(r"[a-z0-9]+", text.lower()))
     if not rendered:
         return False, "EPUB contains no readable chapter prose"
     for ch in chapters:
-        toks = re.findall(r"[a-z0-9]+", ch.markdown.lower())
-        if not toks or any(p not in rendered for p in (" ".join(toks[:8]), " ".join(toks[-8:]))):
+        exp = " ".join(
+            re.findall(
+                r"\w+",
+                " ".join(
+                    ET.fromstring(f"<div>{_markdown_body(ch.markdown)}</div>").itertext()
+                ).casefold(),
+            )
+        )
+        if not exp or exp not in rendered:
             return False, f"EPUB missing prose for chapter {ch.chapter_id!r}"
     return True, f"Verified prose content for {len(chapters)} chapters in EPUB"
 

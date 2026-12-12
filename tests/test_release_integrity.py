@@ -127,26 +127,43 @@ class ReleaseIntegrityTests(unittest.TestCase):
                 self.assertTrue(staged_ok["ok"])
                 self.assertEqual(staged_ok["status"], "ready_for_review")
 
-                # Tamper EPUB XHTML body to blank -> epub_content_parity MUST fail closed!
+                # 1. Tamper EPUB XHTML middle words -> full-text parity MUST fail closed!
+                long_ch = [
+                    {
+                        "chapter_id": "ch_nav",
+                        "title": "Chapter Nav & Unicode",
+                        "markdown": (
+                            "One two three four five six seven eight LOST MIDDLE "
+                            "nine ten eleven twelve thirteen fourteen fifteen sixteen. "
+                            "Read [the guide](https://example.org) today. 雨が降っていた。"
+                        ),
+                    }
+                ]
+                long_pages = compile_interior_spec(brief, long_ch, root / "int2")[
+                    "exact_page_count"
+                ]
+                long_cov = _make_cover(cov_root / "long", long_pages, title="The New Harbor")
+                staged_long = store.stage_release(
+                    brief=brief, chapters=long_ch, cover_package=long_cov, release_id="rel_t4"
+                )
+                self.assertTrue(staged_long["ok"], staged_long)
+
                 tampered = root / "tampered.epub"
                 with (
-                    zipfile.ZipFile(staged_ok["release"]["epub_path"], "r") as zin,
+                    zipfile.ZipFile(staged_long["release"]["epub_path"], "r") as zin,
                     zipfile.ZipFile(tampered, "w") as zout,
                 ):
                     for info in zin.infolist():
                         data = zin.read(info.filename)
-                        if info.filename.endswith(".xhtml") and "ch_001" in info.filename:
-                            data = (
-                                b'<?xml version="1.0" encoding="utf-8"?>'
-                                b'<html xmlns="http://www.w3.org/1999/xhtml"><body><p></p></body></html>'
-                            )
+                        if info.filename.endswith(".xhtml") and "ch_nav" in info.filename:
+                            data = data.replace(b"LOST MIDDLE ", b"")
                         zout.writestr(info, data)
                 rep, _ = validate_release_artifacts(
                     brief,
-                    parse_chapters(chapters),
+                    parse_chapters(long_ch),
                     tampered,
-                    good_cov,
-                    computed_page_count=pages,
+                    long_cov,
+                    computed_page_count=long_pages,
                     allowed_cover_roots=[cov_root],
                 )
                 self.assertFalse(rep["passed"])
