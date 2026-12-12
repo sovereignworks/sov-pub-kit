@@ -17,6 +17,18 @@ _CONFIRM_GATED = frozenset({"publish.assemble_release", "publish.wordpress_post"
 _UI_BOUND_TOOLS = frozenset({"publish.stage_release", "publish.validate_release"})
 
 
+def _tool_result(req_id: Any, payload: dict[str, Any], *, is_error: bool) -> dict[str, Any]:
+    return {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "result": {
+            "content": [{"type": "text", "text": json.dumps(payload)}],
+            "structuredContent": payload,
+            "isError": is_error,
+        },
+    }
+
+
 def _handle_tool_call(
     req_id: Any,
     params: dict[str, Any],
@@ -28,42 +40,19 @@ def _handle_tool_call(
     if name not in handlers:
         return {"jsonrpc": "2.0", "id": req_id, "error": {"code": -32601, "message": name}}
     if name in _CONFIRM_GATED:
-        blocked = {
-            "ok": False,
-            "status": "REQUIRES_CONFIRMATION",
-            "detail": f"{name} requires sov-expert PolicyGateway Tier-2 confirmation",
-        }
-        return {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "result": {
-                "content": [{"type": "text", "text": json.dumps(blocked)}],
-                "structuredContent": blocked,
-                "isError": True,
+        return _tool_result(
+            req_id,
+            {
+                "ok": False,
+                "status": "REQUIRES_CONFIRMATION",
+                "detail": f"{name} requires sov-expert PolicyGateway Tier-2 confirmation",
             },
-        }
+            is_error=True,
+        )
     try:
-        out = handlers[name](args)
+        return _tool_result(req_id, handlers[name](args), is_error=False)
     except (KeyError, ValueError) as exc:
-        err = {"ok": False, "error": str(exc)}
-        return {
-            "jsonrpc": "2.0",
-            "id": req_id,
-            "result": {
-                "content": [{"type": "text", "text": json.dumps(err)}],
-                "structuredContent": err,
-                "isError": True,
-            },
-        }
-    return {
-        "jsonrpc": "2.0",
-        "id": req_id,
-        "result": {
-            "content": [{"type": "text", "text": json.dumps(out)}],
-            "structuredContent": out,
-            "isError": False,
-        },
-    }
+        return _tool_result(req_id, {"ok": False, "error": str(exc)}, is_error=True)
 
 
 def _dispatch_rpc(

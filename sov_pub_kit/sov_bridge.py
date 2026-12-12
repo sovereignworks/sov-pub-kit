@@ -148,7 +148,15 @@ class PublishDeskStore:
             "last_validation": validation,
         }
         self._commit_stage(rid, cs_id, actor, authoritative_brief["title"], validation, new_state)
-        return {"release": new_state, "validation": validation, "changeset_id": cs_id}
+        passed = bool(validation["passed"])
+        return {
+            "ok": passed,
+            "status": "ready_for_review" if passed else "blocked",
+            "blockers": [c["detail"] for c in validation["checks"] if not c["ok"]],
+            "release": new_state,
+            "validation": validation,
+            "changeset_id": cs_id,
+        }
 
     def _commit_stage(
         self,
@@ -193,79 +201,68 @@ class PublishDeskStore:
                 self._conn.execute("ROLLBACK")
                 raise
 
-    def undo(self, release_id: str, *, expected_changeset_id: str | None = None) -> dict[str, Any]:
-        rid = _validate_release_id(release_id)
+    def _apply_step_row(
+        self, rid: str, row: sqlite3.Row, *, is_undo: bool, dst_st: str
+    ) -> dict[str, Any]:
+        target_json = row["old_json"] if is_undo else row["new_json"]
+        if target_json is None:
+            self._conn.execute("DELETE FROM publish_releases WHERE release_id=?", (rid,))
+        else:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO publish_releases VALUES (?, ?, ?)",
+                (rid, str(target_json), _now_iso()),
+            )
+        cs_id = str(row["changeset_id"])
+        self._conn.execute(
+            "UPDATE publish_changesets SET status=? WHERE changeset_id=?", (dst_st, cs_id)
+        )
+        state = json.loads(str(target_json)) if target_json is not None else None
+        out = (
+            {"undone": cs_id, "release": state}
+            if is_undo
+            else {"redone": cs_id, "changeset_id": cs_id, "release": state}
+        )
+        return out
+
+    def _step_changeset(
+        self, release_id: str, direction: str, expected_changeset_id: str | None = None
+    ) -> dict[str, Any]:
+        rid, is_undo = _validate_release_id(release_id), direction == "undo"
+        src_st, dst_st, order = (
+            ("applied", "undone", "DESC") if is_undo else ("undone", "applied", "ASC")
+        )
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 row = self._conn.execute(
-                    "SELECT * FROM publish_changesets WHERE scope=? AND status='applied' ORDER BY rowid DESC LIMIT 1",
-                    (f"release:{rid}",),
+                    f"SELECT * FROM publish_changesets WHERE scope=? AND status=? ORDER BY rowid {order} LIMIT 1",
+                    (f"release:{rid}", src_st),
                 ).fetchone()
                 if expected_changeset_id and (
                     row is None or str(row["changeset_id"]) != expected_changeset_id
                 ):
                     self._conn.execute("ROLLBACK")
-                    raise ValueError(f"Head changeset mismatch for release {rid}")
-                if row is None:
-                    self._conn.execute("COMMIT")
-                    return {"undone": None, "release": None}
-                if row["old_json"] is None:
-                    self._conn.execute("DELETE FROM publish_releases WHERE release_id=?", (rid,))
-                else:
-                    self._conn.execute(
-                        "INSERT OR REPLACE INTO publish_releases VALUES (?, ?, ?)",
-                        (rid, str(row["old_json"]), _now_iso()),
+                    raise ValueError(
+                        f"{'Head' if is_undo else 'Redo'} changeset mismatch for release {rid}"
                     )
-                self._conn.execute(
-                    "UPDATE publish_changesets SET status='undone' WHERE changeset_id=?",
-                    (str(row["changeset_id"]),),
+                out = (
+                    {"undone" if is_undo else "redone": None, "release": None}
+                    if row is None
+                    else self._apply_step_row(rid, row, is_undo=is_undo, dst_st=dst_st)
                 )
                 self._conn.execute("COMMIT")
+                return out
             except ValueError:
                 raise
             except Exception:
                 self._conn.execute("ROLLBACK")
                 raise
-            state = json.loads(str(row["old_json"])) if row["old_json"] is not None else None
-            return {"undone": str(row["changeset_id"]), "release": state}
+
+    def undo(self, release_id: str, *, expected_changeset_id: str | None = None) -> dict[str, Any]:
+        return self._step_changeset(release_id, "undo", expected_changeset_id)
 
     def redo(self, release_id: str, *, expected_changeset_id: str | None = None) -> dict[str, Any]:
-        rid = _validate_release_id(release_id)
-        with self._lock:
-            self._conn.execute("BEGIN IMMEDIATE")
-            try:
-                row = self._conn.execute(
-                    "SELECT * FROM publish_changesets WHERE scope=? AND status='undone' ORDER BY rowid ASC LIMIT 1",
-                    (f"release:{rid}",),
-                ).fetchone()
-                if expected_changeset_id and (
-                    row is None or str(row["changeset_id"]) != expected_changeset_id
-                ):
-                    self._conn.execute("ROLLBACK")
-                    raise ValueError(f"Redo changeset mismatch for release {rid}")
-                if row is None:
-                    self._conn.execute("COMMIT")
-                    return {"redone": None, "release": None}
-                self._conn.execute(
-                    "INSERT OR REPLACE INTO publish_releases VALUES (?, ?, ?)",
-                    (rid, str(row["new_json"]), _now_iso()),
-                )
-                self._conn.execute(
-                    "UPDATE publish_changesets SET status='applied' WHERE changeset_id=?",
-                    (str(row["changeset_id"]),),
-                )
-                self._conn.execute("COMMIT")
-            except ValueError:
-                raise
-            except Exception:
-                self._conn.execute("ROLLBACK")
-                raise
-            return {
-                "redone": str(row["changeset_id"]),
-                "changeset_id": str(row["changeset_id"]),
-                "release": json.loads(str(row["new_json"])),
-            }
+        return self._step_changeset(release_id, "redo", expected_changeset_id)
 
     def assemble_release(
         self, release_id: str, *, expected_changeset_id: str | None = None
